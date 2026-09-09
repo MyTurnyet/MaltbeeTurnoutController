@@ -21,6 +21,8 @@
 #include "domain/FlashBurst.h"
 #include "domain/MotorDriverEnable.h"
 #include "domain/SteadyBlinker.h"
+#include "adapters/SingleLedBlinkIndicator.h"
+#include "ports/BootModeIndicator.h"
 #include "domain/Deadline.h"
 #include "domain/Level.h"
 #include "domain/Duration.h"
@@ -98,7 +100,7 @@ static ArduinoClock* blinkClock = nullptr;
 static ButtonIdentifyRequestTrigger* identifyTrigger = nullptr;
 static BlinkOutIdentifier* blinkIdentifier = nullptr;
 static SteadyBlinker* collisionBlinker = nullptr;
-static SteadyBlinker* setupModeBlinker = nullptr;
+static BootModeIndicator* bootModeIndicator = nullptr;
 static FlashBurst* mqttFlashBurst = nullptr;
 static ButtonSetupModeTrigger* runtimeSetupTrigger = nullptr;
 static NvsSetupModeRequestStore* setupRequestStore = nullptr;
@@ -136,6 +138,9 @@ void setup()
     statusLed = &led;
     static ArduinoClock ledClock;
     blinkClock = &ledClock;
+    static SingleLedBlinkIndicator bootIndicator(led, ledClock, Duration(kSetupModeBlinkHalfPeriodMs));
+    bootModeIndicator = &bootIndicator;
+    bootModeIndicator->show(mode);
 
     // Hold the TB6612 bridges disabled while the turnout outputs are still
     // being constructed below, and leave them disabled in both setup modes -
@@ -159,11 +164,6 @@ void setup()
         static CaptivePortalServer portal(formAdapter, deviceIdentity.mac());
         captivePortal = &portal;
         captivePortal->begin();
-
-        // Rapid steady blink signals "this board is in setup mode" - see
-        // kSetupModeBlinkHalfPeriodMs above.
-        static SteadyBlinker setupBlinker{Duration(kSetupModeBlinkHalfPeriodMs)};
-        setupModeBlinker = &setupBlinker;
     }
     else
     {
@@ -208,6 +208,7 @@ void setup()
 void loop()
 {
     Instant now = blinkClock->now();
+    bootModeIndicator->update();
 
     if (runtimeSetupTrigger != nullptr)
     {
@@ -269,7 +270,6 @@ void loop()
     if (captivePortal != nullptr)
     {
         captivePortal->poll();
-        statusLed->write(setupModeBlinker->levelAt(now - Instant(0)));
 
         if (webFormAdapter->rebootRequested())
         {
