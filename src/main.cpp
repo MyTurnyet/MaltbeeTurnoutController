@@ -19,6 +19,7 @@
 #include "domain/BootModeSelector.h"
 #include "domain/BlinkOutIdentifier.h"
 #include "domain/FlashBurst.h"
+#include "domain/MotorDriverEnable.h"
 #include "domain/SteadyBlinker.h"
 #include "domain/Deadline.h"
 #include "domain/Level.h"
@@ -64,6 +65,18 @@ constexpr unsigned long kMqttFlashOnMs = 80;
 constexpr unsigned long kMqttFlashOffMs = 80;
 constexpr int kMqttFlashCount = 3;
 constexpr unsigned long kMqttFlashBurstTotalMs = (kMqttFlashOnMs + kMqttFlashOffMs) * kMqttFlashCount;
+
+// Status LED - the red D_LED (with its 330R R_LED) on the fabricated MTC
+// main board V1.0. Deliberately not GPIO 2: that pin is the TB6612 STBY
+// net (see kStandbyPin below), so driving a status pattern on it would
+// disable every bridge.
+constexpr int kStatusLedPin = 23;
+
+// STBY, tied to all four TB6612 modules and pulled down by a 10k resistor.
+// Low disables all eight half-bridges, so no Tortoise can move until this
+// is driven high. The ESP32 dev board's blue onboard LED shares this net,
+// which makes it a "bridges enabled" indicator - never blink it.
+constexpr int kStandbyPin = 2;
 }
 
 // ControllerNode is constructed here (function-local static, not file-scope)
@@ -117,12 +130,22 @@ void setup()
     // physical BOOT pin, distinguished by hold duration.
     static EspDigitalInput bootPin(0, true);
 
-    // Status LED (GPIO 2) and its clock are shared across all three boot
-    // modes - only the pattern driving them differs.
-    static EspDigitalOutput led(2);
+    // Status LED and its clock are shared across all three boot modes - only
+    // the pattern driving them differs.
+    static EspDigitalOutput led(kStatusLedPin);
     statusLed = &led;
     static ArduinoClock ledClock;
     blinkClock = &ledClock;
+
+    // Hold the TB6612 bridges disabled while the turnout outputs are still
+    // being constructed below, and leave them disabled in both setup modes -
+    // only Normal mode enables them, once begin() has established each
+    // turnout's commanded level. The external pull-down already does this at
+    // power-on; this makes the firmware the owner of that state rather than
+    // relying on it.
+    static EspDigitalOutput standby(kStandbyPin);
+    static MotorDriverEnable motorDriver(standby);
+    motorDriver.disable();
 
     if (mode == BootMode::WirelessSetup)
     {
@@ -157,6 +180,10 @@ void setup()
             static ControllerNode instance;
             node = &instance;
             node->begin();
+
+            // Turnout outputs now hold their commanded levels, so it is safe
+            // to let current reach the Tortoises.
+            motorDriver.enable();
 
             // Field identification (short-press BOOT blinks the node's id),
             // the collision-error pattern (steady fast blink, driven
