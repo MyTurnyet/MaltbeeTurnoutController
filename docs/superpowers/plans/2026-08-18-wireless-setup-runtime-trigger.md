@@ -1,5 +1,14 @@
 # Wireless Setup Runtime Trigger Implementation Plan
 
+> **Errata, 11 November 2026 — the status-LED pin in this document is wrong.**
+> This plan/spec records the status LED on **GPIO 2**, which was the decision and
+> the implementation at the time. On the fabricated MTC main board V1.0 GPIO 2 is
+> the TB6612 `STBY` net, so the status LED moved to **GPIO 23** in `34f292c` and
+> GPIO 2 now enables the motor bridges. Read every "GPIO 2" below as GPIO 23 for
+> the LED. Kept uncorrected as a record of what was decided then; see the errata in
+> `internal_documents/pcb-design-decisions-node-controller-rev-a.md` §7.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Fix the "hold BOOT through power-on" wireless-setup gesture, which is physically impossible on ESP32-WROOM-32 hardware — it collides with the chip's own GPIO0 boot-strapping pin and puts the board into permanent UART download mode instead of running the app at all (confirmed on real hardware: `rst:0x1 (POWERON_RESET),boot:0x3 (DOWNLOAD_BOOT...)`, `waiting for download`). Replace it with a long-hold-then-release gesture detected live during normal runtime (`loop()`), the same way `ButtonIdentifyRequestTrigger`'s short-press already works safely today.

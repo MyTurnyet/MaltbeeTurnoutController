@@ -520,6 +520,24 @@ given node.
 |---|---|---|
 | `FlashBurst` | Domain | Given on/off durations and a flash count, produces a one-shot on/off `Level` sequence that settles dark after the burst — unlike `BlinkOutIdentifier`, it does not pause and repeat. Pure — no `Clock`, no hardware. |
 
+### Motor Driver Enable
+
+All four TB6612 modules share one `STBY` net, on GPIO 2, with a 10 kΩ
+pull-down: while it is low every half-bridge is disabled and no Tortoise can
+move regardless of what the turnout outputs are doing. The status LED lives
+on GPIO 23 and must never be put on GPIO 2 — a blink pattern there disables
+the bridges. The ESP32 dev board's onboard blue LED shares the `STBY` net, so
+it reads as a "bridges enabled" lamp.
+
+| Class | Layer | Responsibility |
+|---|---|---|
+| `MotorDriverEnable` | Domain | `enable()` / `disable()` over a `DigitalOutput` — owns the intent "the TB6612 bridges are live". Writes nothing on construction, so the composition root states the opening level explicitly. Pure — no `Clock`, no hardware. |
+
+`src/main.cpp` calls `disable()` before `ControllerNode` constructs the eight
+turnout outputs, and `enable()` only in `BootMode::Normal` after
+`node->begin()`. `WirelessSetup` and `NeedsCommissioning` leave it low, so a
+board that is being configured cannot drive a turnout.
+
 `Loco2MqttCommandSource` exposes an edge-triggered `consumeReceived()` (read-and-
 clear), set only when a payload is successfully decoded and dispatched — not
 on malformed payloads or this node's own presence-topic traffic. See

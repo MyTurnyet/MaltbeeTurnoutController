@@ -178,9 +178,18 @@ See project notes §4. Bridges stay disabled until firmware asserts them, so boo
 
 **Caveat added 26 August 2026: not yet validated on real hardware, and firmware doesn't implement it.** Confirmed live that the current breadboard/breakout nodes have nothing wired to GPIO 2 at all — motor bridges are working without any GPIO-driven `STBY` control, so they must be enabled some other way on the actual builds (hardwired high, or an onboard pull-up on the TB6612 breakout modules). Grepping the firmware also turns up zero references to `STBY` or GPIO 23 (the documented status-LED pin) anywhere — the status LED is still hardcoded to GPIO 2 in `src/main.cpp`. Before committing this to fabricated copper, build and test the GPIO-2-as-`STBY`-with-pull-down wiring on the breadboard first, and implement the firmware-side assertion described in project notes §7 ("the composition root must drive GPIO 2 high in `begin()`... leave it low until the object graph is built") — neither has been done yet.
 
+**Errata, 11 November 2026 — caveat above now closed, and it was the live bug.** Both halves of the 26 August caveat have been resolved, on the fabricated MTC main board V1.0:
+
+- **The GPIO-2-as-`STBY` wiring is validated on real hardware.** Measured on Paige's board: 12 V at `VM`, 3.3 V at `VCC`, 5 V at ESP32 `VIN`; with the ESP32 and TB6612 modules removed, `STBY` to `GND` reads ~10 kΩ, i.e. `R_STBY` alone and no short. The solder-jumper fallback was not needed.
+- **The firmware now implements the assertion** (`34f292c`). See project notes §7.
+
+**What the caveat got right, and what it cost.** The caveat correctly observed that the status LED was still hardcoded to GPIO 2 in `src/main.cpp` while this board routes GPIO 2 to `STBY`. That combination was the root cause of a real field fault: the board accepted Loco2MQTT commands and flashed correctly, but no Tortoise ever moved, because `STBY` was only ever driven high for the duration of an LED flash (measured: ~0 V at idle, averaging ~1.6 V during a three-flash burst) and the bridges were disabled the rest of the time. Recording the mismatch without correcting the firmware left a known-wrong pin assignment live in `main.cpp` for roughly 2½ months.
+
+**Consequence for the blue onboard LED.** The ESP32 dev board's onboard blue LED sits on GPIO 2 and therefore shares the `STBY` net. Once `STBY` is asserted in Normal mode it stays solid on — a free "bridges enabled" indicator. It must never be driven for a status pattern: blinking it disables all four bridges. All status patterns, in every boot mode, belong on GPIO 23.
+
 ### Status LED
 
-5 mm red, board-mounted, GPIO 23 through 330 Ω to the anode, cathode to ground. ~4 mA at 3.3 V — clearly visible without being glaring in a dark layout room. Standard `LED_D5.0mm` footprint, 2.54 mm lead spacing, no measurement needed.
+5 mm red, board-mounted, GPIO 23 through 330 Ω to the anode, cathode to ground. Driven by the firmware as of `34f292c`; before that the firmware drove GPIO 2 instead (see the errata above). Verified on the fabricated board in diode mode — the anode faces `R_LED`, with continuity from the resistor side to GPIO 23. ~4 mA at 3.3 V — clearly visible without being glaring in a dark layout room. Standard `LED_D5.0mm` footprint, 2.54 mm lead spacing, no measurement needed.
 
 Placement: board edge, opposite side from the terminal blocks, clear of the ESP32 body. A shadowed indicator is a useless one. Silkscreen `STATUS` and mark the cathode flat.
 

@@ -1,6 +1,12 @@
 # ESP32 Turnout Controller — Project Notes
 
-Working document. Last updated: 26 August 2026.
+Working document. Last updated: 11 November 2026.
+
+**Rev 4.** Changes in this revision:
+
+- **§7 STBY consequence implemented** (`34f292c`). `MotorDriverEnable` plus composition-root wiring; see §7.
+- **Errata — the status LED was wired to GPIO 2 in firmware, not GPIO 23.** §4 has specified status LED on GPIO 23 and `STBY` on GPIO 2 since Rev 2, but `src/main.cpp` hardcoded the LED to GPIO 2 until 11 November 2026. On the fabricated board that is the `STBY` net, so the bridges were only enabled while the LED was lit and no Tortoise moved on a command. Diagnosed by bench measurement and corrected in `34f292c`. Full account in `pcb-design-decisions-node-controller-rev-a.md` §7 errata.
+- **Open item 8 unchanged** — the STBY decision still only partially answers it.
 
 **Rev 3.** Changes in this revision:
 
@@ -281,7 +287,9 @@ MQTT never appears in the domain. `MqttPositionReporter` is the only file that k
 
 **Firmware consequence of the pull-up decision:** all eight feedback pins use plain `INPUT`, never `INPUT_PULLUP`, since every channel has an external resistor. `EspDigitalInput`'s pull-up flag is therefore the same for all eight.
 
-**Firmware consequence of the STBY decision:** the composition root must drive GPIO 2 high in `begin()` before any turnout can move, and should leave it low until the object graph is built.
+**Firmware consequence of the STBY decision:** the composition root must drive GPIO 2 high before any turnout can move, and must leave it low until the object graph is built.
+
+**Implemented 11 November 2026** (`34f292c`). `MotorDriverEnable` (domain) owns the enable/disable intent behind the `DigitalOutput` port; `src/main.cpp` constructs it over `kStandbyPin = 2` and calls `disable()` before `ControllerNode` builds the eight turnout outputs, then `enable()` only in `BootMode::Normal`, after `node->begin()`. Both setup modes leave it low. Note the assertion lives in the composition root rather than inside `ControllerNode::begin()`, so the bridges can be held off in the modes where no `ControllerNode` exists at all.
 
 ---
 

@@ -85,7 +85,8 @@ Press **Save**.
 
 ## Step 5: Confirm It's Running
 
-Once rebooted, the board's status LED tells you what's going on:
+Once rebooted, the red `STATUS` LED at the board edge tells you what's
+going on:
 
 | LED behavior | Meaning |
 |---|---|
@@ -93,6 +94,13 @@ Once rebooted, the board's status LED tells you what's going on:
 | Blinks its node number (N short blinks, pause, repeat) | Someone short-pressed BOOT to ask "which board is this?" — see below. |
 | Fast, steady blinking (no pauses) | **Duplicate node ID** — another board on the network is announcing the same ID (this can appear up to about 30 seconds after the board starts). The board stops applying turnout commands. Re-enter setup mode (Step 1) and give this board a different ID. |
 | Three quick flashes | Received a turnout command from Loco2MQTT — confirms commands are reaching this board. |
+
+The small blue LED on the ESP32 module itself is not a status light — it
+shares a wire with the motor-driver enable, so **solid blue means the board
+is powered up and able to drive turnouts.** If it is dark while the board is
+running normally, no turnout can move; that's a fault worth reporting. It is
+also dark on purpose while you're in setup mode (Step 1), where the board
+deliberately won't drive anything.
 
 To confirm a board's identity once it's running normally, **briefly** press
 BOOT (a quick tap, not a hold) — the LED will blink out its node number for

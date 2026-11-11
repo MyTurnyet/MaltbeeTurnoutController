@@ -1,5 +1,14 @@
 # Field Identification + Collision Guard Wiring Implementation Plan
 
+> **Errata, 11 November 2026 — the status-LED pin in this document is wrong.**
+> This plan/spec records the status LED on **GPIO 2**, which was the decision and
+> the implementation at the time. On the fabricated MTC main board V1.0 GPIO 2 is
+> the TB6612 `STBY` net, so the status LED moved to **GPIO 23** in `34f292c` and
+> GPIO 2 now enables the motor bridges. Read every "GPIO 2" below as GPIO 23 for
+> the LED. Kept uncorrected as a record of what was decided then; see the errata in
+> `internal_documents/pcb-design-decisions-node-controller-rev-a.md` §7.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Resolve backlog #25 — wire the already-built, already-tested field-identification classes (`ButtonIdentifyRequestTrigger`, `BlinkOutIdentifier`, `NodeIdCollisionGuard`, `MqttNodePresenceReporter`) into `ControllerNode`/`src/main.cpp` for real, per `docs/software-class-list.md`'s "Field Identification: Blink-Out" and "Duplicate Node ID Detection" sections: a short BOOT press during normal operation blinks the status LED the node's id N times; on boot, before fully starting, the node announces retained MQTT presence and refuses to fully come online (no turnout command handling) if another session already claims its id, blinking a distinct steady error pattern instead.
