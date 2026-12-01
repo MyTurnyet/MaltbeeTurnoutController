@@ -38,25 +38,46 @@ public:
 
     void update(std::optional<TurnoutPosition> observed, Instant now)
     {
+        const bool matchesTarget = observed == target_;
         switch (motionState_)
         {
         case MotionState::Moving:
-            if (observed.has_value() && *observed == target_)
+        case MotionState::Reacquiring:
+        {
+            const bool timedOut = movementDeadline_.expired(now);
+            // A first arrival can start settling at the deadline. After
+            // feedback drops out, reacquisition must fit the original timeout.
+            if (matchesTarget && (motionState_ == MotionState::Moving || !timedOut))
             {
                 motionState_ = MotionState::Settling;
-                movementDeadline_.disarm();
                 settleDeadline_.arm(now, settleDuration_);
             }
-            else if (movementDeadline_.expired(now))
+            else if (timedOut)
             {
+                movementDeadline_.disarm();
                 motionState_ = MotionState::Faulted;
             }
             break;
+        }
 
         case MotionState::Settling:
-            if (settleDeadline_.expired(now))
+            if (!matchesTarget)
+            {
+                settleDeadline_.disarm();
+                if (movementDeadline_.armed() && !movementDeadline_.expired(now))
+                {
+                    motionState_ = MotionState::Reacquiring;
+                }
+                else
+                {
+                    movementDeadline_.disarm();
+                    motionState_ = MotionState::Faulted;
+                }
+            }
+            else if (settleDeadline_.expired(now))
             {
                 motionState_ = MotionState::AtRest;
+                movementDeadline_.disarm();
                 settleDeadline_.disarm();
             }
             break;
@@ -69,7 +90,7 @@ public:
             break;
 
         case MotionState::Faulted:
-            if (observed.has_value() && *observed == target_)
+            if (matchesTarget)
             {
                 motionState_ = MotionState::Settling;
                 settleDeadline_.arm(now, settleDuration_);
@@ -85,6 +106,7 @@ public:
         case MotionState::AtRest:
             return (target_ == TurnoutPosition::closed()) ? TurnoutState::Closed : TurnoutState::Thrown;
         case MotionState::Moving:
+        case MotionState::Reacquiring:
         case MotionState::Settling:
             return TurnoutState::Moving;
         case MotionState::Faulted:
@@ -99,6 +121,7 @@ private:
     {
         AtRest,
         Moving,
+        Reacquiring,
         Settling,
         Faulted
     };

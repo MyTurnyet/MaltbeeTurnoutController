@@ -35,7 +35,7 @@ TEST_CASE("Further updates before the settle deadline elapses keep reporting Mov
     motion.commandTo(TurnoutPosition::thrown(), Instant(0));
     motion.update(TurnoutPosition::thrown(), Instant(10));
 
-    motion.update(std::nullopt, Instant(40));
+    motion.update(TurnoutPosition::thrown(), Instant(40));
 
     REQUIRE(motion.state() == TurnoutState::Moving);
 }
@@ -46,7 +46,7 @@ TEST_CASE("Once the settle deadline expires, TurnoutMotion returns to AtRest rep
     motion.commandTo(TurnoutPosition::thrown(), Instant(0));
     motion.update(TurnoutPosition::thrown(), Instant(10));
 
-    motion.update(std::nullopt, Instant(60));
+    motion.update(TurnoutPosition::thrown(), Instant(60));
 
     REQUIRE(motion.state() == TurnoutState::Thrown);
 }
@@ -162,4 +162,98 @@ TEST_CASE("A new command while faulted recovers to Moving toward the new target"
     motion.commandTo(TurnoutPosition::closed(), Instant(210));
 
     REQUIRE(motion.state() == TurnoutState::Moving);
+}
+
+TEST_CASE("Opposite feedback on the settle deadline prevents reporting the target")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(TurnoutPosition::thrown(), Instant(10));
+
+    motion.update(TurnoutPosition::closed(), Instant(60));
+
+    REQUIRE(motion.state() == TurnoutState::Moving);
+}
+
+TEST_CASE("Reacquired feedback must persist for a fresh settle duration")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(TurnoutPosition::thrown(), Instant(10));
+    motion.update(std::nullopt, Instant(20));
+    motion.update(TurnoutPosition::thrown(), Instant(30));
+
+    motion.update(TurnoutPosition::thrown(), Instant(60));
+    REQUIRE(motion.state() == TurnoutState::Moving);
+
+    motion.update(TurnoutPosition::thrown(), Instant(80));
+    REQUIRE(motion.state() == TurnoutState::Thrown);
+}
+
+TEST_CASE("Feedback dropout during settling retains the original movement deadline")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(TurnoutPosition::thrown(), Instant(180));
+    motion.update(TurnoutPosition::closed(), Instant(190));
+
+    motion.update(std::nullopt, Instant(199));
+    REQUIRE(motion.state() == TurnoutState::Moving);
+
+    motion.update(std::nullopt, Instant(200));
+    REQUIRE(motion.state() == TurnoutState::Unknown);
+}
+
+TEST_CASE("Stable feedback near the movement deadline can finish settling afterward")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(TurnoutPosition::thrown(), Instant(190));
+
+    motion.update(TurnoutPosition::thrown(), Instant(200));
+    REQUIRE(motion.state() == TurnoutState::Moving);
+
+    motion.update(TurnoutPosition::thrown(), Instant(240));
+    REQUIRE(motion.state() == TurnoutState::Thrown);
+}
+
+TEST_CASE("Lost feedback during fault recovery returns to Unknown")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(std::nullopt, Instant(200));
+    motion.update(TurnoutPosition::thrown(), Instant(210));
+
+    motion.update(std::nullopt, Instant(220));
+
+    REQUIRE(motion.state() == TurnoutState::Unknown);
+}
+
+TEST_CASE("Feedback first reaching the target at the movement deadline enters settling")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+
+    motion.update(TurnoutPosition::thrown(), Instant(200));
+    REQUIRE(motion.state() == TurnoutState::Moving);
+
+    motion.update(TurnoutPosition::thrown(), Instant(250));
+    REQUIRE(motion.state() == TurnoutState::Thrown);
+}
+
+TEST_CASE("Reacquiring feedback on the original movement deadline faults before self-healing")
+{
+    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    motion.commandTo(TurnoutPosition::thrown(), Instant(0));
+    motion.update(TurnoutPosition::thrown(), Instant(180));
+    motion.update(TurnoutPosition::closed(), Instant(190));
+
+    motion.update(TurnoutPosition::thrown(), Instant(200));
+    REQUIRE(motion.state() == TurnoutState::Unknown);
+
+    motion.update(TurnoutPosition::thrown(), Instant(210));
+    REQUIRE(motion.state() == TurnoutState::Moving);
+
+    motion.update(TurnoutPosition::thrown(), Instant(260));
+    REQUIRE(motion.state() == TurnoutState::Thrown);
 }
