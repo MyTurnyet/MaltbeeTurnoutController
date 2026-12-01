@@ -3,8 +3,8 @@
 #include <array>
 #include <cctype>
 #include <string>
-#include <vector>
 
+#include "domain/TurnoutPins.h"
 #include "domain/WebFormSubmission.h"
 
 class SetupFormRenderer
@@ -67,7 +67,7 @@ public:
         return parts;
     }
 
-    // A saved SSID/password/broker value could contain HTML-significant
+    // A saved SSID or broker value could contain HTML-significant
     // characters - escape before embedding in an attribute value so it
     // can't break the page or inject markup back into the same form.
     static std::string escapeHtml(const std::string& text)
@@ -113,8 +113,11 @@ public:
         html += "<form method='POST' action='/submit'>";
         html += "<label>Node ID</label><select name='id'>" + renderIdOptions(values.nodeId) + "</select>";
         html += "<label>WiFi SSID</label><input name='wifi_ssid' value='" + escapeHtml(values.wifiSsid) + "'>";
-        html += "<label>WiFi Password</label><input name='wifi_password' type='password' value='"
-            + escapeHtml(values.wifiPassword) + "'>";
+        html += "<label for='wifi_password'>WiFi Password</label>"
+            "<input name='wifi_password' type='password' value='' id='wifi_password' autocomplete='new-password'>"
+            "<p class='help'>Leave blank to keep the saved password.</p>"
+            "<label><input name='clear_wifi_password' type='checkbox' value='1'> "
+            "Clear saved password for an open network</label>";
         html += "<label>Broker Host</label><div class='octets'>";
         for (size_t i = 0; i < octets.size(); ++i)
         {
@@ -157,14 +160,23 @@ private:
         return options;
     }
 
-    static std::string renderPinOptions(const std::vector<int>& options, const std::string& selectedValue)
+    template <std::size_t N>
+    static std::string renderPinOptions(const std::array<int, N>& options, const std::string& selectedValue)
     {
-        std::string html;
-        html += "<option value=''" + std::string(selectedValue.empty() ? " selected" : "") + ">-- not wired --</option>";
+        const std::string unwired = std::to_string(TurnoutPins::kUnwired);
+        bool foundSelection = selectedValue == unwired;
+        std::string html = "<option value='" + unwired + "'" + (foundSelection ? " selected" : "") + ">-- not wired --</option>";
         for (int pin : options)
         {
             std::string value = std::to_string(pin);
-            html += "<option value='" + value + "'" + (value == selectedValue ? " selected" : "") + ">" + value + "</option>";
+            const bool selected = value == selectedValue;
+            html += "<option value='" + value + "'" + (selected ? " selected" : "") + ">" + value + "</option>";
+            foundSelection = foundSelection || selected;
+        }
+        if (!foundSelection)
+        {
+            const std::string saved = escapeHtml(selectedValue);
+            html += "<option value='" + saved + "' selected>" + saved + " (unavailable)</option>";
         }
         return html;
     }
@@ -192,23 +204,21 @@ private:
         std::string html;
         html += "<fieldset><legend>Turnout " + std::to_string(channelNumber) + "</legend>";
         html += "<label>Pin</label><select name='" + prefix + "pin'>"
-            + renderPinOptions(kOutputPinOptions, selectedPin) + "</select>";
+            + renderPinOptions(TurnoutPins::kOutput, selectedPin) + "</select>";
         html += "<label>Feedback Pin</label><select name='" + prefix + "fb'>"
-            + renderPinOptions(kFeedbackPinOptions, selectedFeedbackPin) + "</select>";
+            + renderPinOptions(TurnoutPins::kFeedback, selectedFeedbackPin) + "</select>";
         html += "<label>Orientation</label><select name='" + prefix + "orientation'>"
             + renderOrientationOptions(field.orientation) + "</select>";
         html += "<label>Settle (ms)</label><input name='" + prefix + "settle' type='number' value='"
-            + escapeHtml(settleValue) + "'>";
+            + escapeHtml(settleValue) + "' min='0'>";
         html += "<label>Timeout (ms)</label><input name='" + prefix + "timeout' type='number' value='"
-            + escapeHtml(timeoutValue) + "'>";
+            + escapeHtml(timeoutValue) + "' min='1'>";
         html += "<label>LocoNet Address</label><input name='" + prefix + "addr' type='number' min='0' max='2048' value='"
             + escapeHtml(field.locoNetAddress) + "'>";
         html += "</fieldset>";
         return html;
     }
 
-    static inline const std::vector<int> kOutputPinOptions{4, 13, 14, 16, 17, 18, 19, 25, 26, 27, 32, 33};
-    static inline const std::vector<int> kFeedbackPinOptions{4, 13, 14, 16, 17, 18, 19, 25, 26, 27, 32, 33, 34, 35, 36, 39};
     static inline const std::array<int, 8> kDefaultPin{13, 14, 27, 26, 25, 33, 32, 4};
     static inline const std::array<int, 8> kDefaultFeedbackPin{36, 39, 34, 35, 16, 17, 18, 19};
 
@@ -222,6 +232,8 @@ private:
         "label{display:block;font-size:0.8rem;font-weight:600;color:#374151;margin:16px 0 4px;}"
         "input,select{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;"
         "border-radius:6px;font-size:0.95rem;}"
+        "input[type=checkbox]{width:auto;}"
+        ".help{color:#6b7280;font-size:0.8rem;margin:8px 0 0;}"
         ".octets{display:flex;align-items:center;gap:6px;}"
         ".octets input{width:4rem;text-align:center;flex:none;}"
         ".octets span{color:#9ca3af;}"

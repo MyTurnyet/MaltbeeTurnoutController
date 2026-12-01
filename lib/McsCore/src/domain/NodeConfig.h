@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +13,7 @@
 #include "domain/BrokerAddress.h"
 #include "domain/TurnoutConfig.h"
 #include "domain/TurnoutId.h"
+#include "domain/TurnoutPins.h"
 #include "domain/Orientation.h"
 #include "domain/Duration.h"
 
@@ -132,20 +135,10 @@ public:
         std::vector<int> seenPins;
         for (const auto& turnout : turnouts_)
         {
-            for (int pin : {turnout.outputPin(), turnout.feedbackPin()})
-            {
-                if (pin == -1)
-                {
-                    continue;
-                }
-
-                bool alreadySeen = std::find(seenPins.begin(), seenPins.end(), pin) != seenPins.end();
-                if (alreadySeen)
-                {
-                    errors.push_back(ConfigError{"Pin " + std::to_string(pin) + " used by more than one turnout"});
-                }
-                seenPins.push_back(pin);
-            }
+            std::string label = "Turnout " + std::to_string(turnout.id().value());
+            appendPinErrors(turnout.outputPin(), TurnoutPins::kOutput, label + " output pin", seenPins, errors);
+            appendPinErrors(turnout.feedbackPin(), TurnoutPins::kFeedback, label + " feedback pin", seenPins, errors);
+            appendTimingErrors(turnout, label, errors);
         }
 
         appendLocoNetAddressErrors(errors);
@@ -164,6 +157,42 @@ public:
     }
 
 private:
+    template <std::size_t N>
+    static void appendPinErrors(int pin, const std::array<int, N>& allowed, const std::string& label,
+        std::vector<int>& seenPins, std::vector<ConfigError>& errors)
+    {
+        if (pin == TurnoutPins::kUnwired)
+        {
+            return;
+        }
+        if (std::find(allowed.begin(), allowed.end(), pin) == allowed.end())
+        {
+            errors.push_back(ConfigError{label + " " + std::to_string(pin) + " is unavailable"});
+            return;
+        }
+        if (std::find(seenPins.begin(), seenPins.end(), pin) != seenPins.end())
+        {
+            errors.push_back(ConfigError{"Pin " + std::to_string(pin) + " used by more than one turnout"});
+        }
+        seenPins.push_back(pin);
+    }
+
+    static void appendTimingErrors(const TurnoutConfig& turnout, const std::string& label,
+        std::vector<ConfigError>& errors)
+    {
+        // Deadline compares wrapped milliseconds as a signed 32-bit difference.
+        constexpr uint32_t maxDuration = std::numeric_limits<int32_t>::max();
+        if (turnout.settleDuration().milliseconds() > maxDuration)
+        {
+            errors.push_back(ConfigError{label + " settle delay exceeds " + std::to_string(maxDuration) + " ms"});
+        }
+        const uint32_t timeout = turnout.movementTimeout().milliseconds();
+        if (timeout == 0 || timeout > maxDuration)
+        {
+            errors.push_back(ConfigError{label + " movement timeout must be 1 to " + std::to_string(maxDuration) + " ms"});
+        }
+    }
+
     void appendLocoNetAddressErrors(std::vector<ConfigError>& errors) const
     {
         for (int index = 0; index < 8; ++index)

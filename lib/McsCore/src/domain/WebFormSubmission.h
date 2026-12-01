@@ -21,4 +21,5 @@ struct WebFormSubmission
     std::string brokerHost;
     std::string brokerPort;
     std::array<WebFormTurnoutField, 8> turnouts;
+    bool clearWifiPassword = false;
 };

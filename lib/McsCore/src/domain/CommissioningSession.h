@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/ParsedCommand.h"
@@ -33,6 +34,11 @@ public:
         return draft_;
     }
 
+    std::string savedWifiPassword() const
+    {
+        return store_.load().wifi().password();
+    }
+
     CommissioningResult apply(const ParsedCommand& command)
     {
         switch (command.type())
@@ -61,7 +67,7 @@ public:
             return {formatShow(), false};
 
         case CommandType::Save:
-            return applySave();
+            return saveDraft(draft_);
 
         case CommandType::Reboot:
             return {"REBOOTING", true};
@@ -73,10 +79,9 @@ public:
         return {"ERROR: unhandled command", false};
     }
 
-private:
-    CommissioningResult applySave()
+    CommissioningResult saveDraft(NodeConfig candidate)
     {
-        std::vector<ConfigError> errors = draft_.validate();
+        std::vector<ConfigError> errors = candidate.validate();
         if (!errors.empty())
         {
             std::string response = "ERROR: ";
@@ -91,10 +96,12 @@ private:
             return {response, false};
         }
 
-        store_.save(draft_);
+        store_.save(candidate);
+        draft_ = std::move(candidate);
         return {"OK: saved", false};
     }
 
+private:
     std::string formatShow() const
     {
         std::string text;

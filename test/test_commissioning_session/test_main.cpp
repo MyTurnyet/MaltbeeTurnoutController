@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "domain/CommandLineParser.h"
 #include "domain/CommissioningSession.h"
 #include "domain/ParsedCommand.h"
 #include "domain/NodeConfig.h"
@@ -108,16 +109,26 @@ TEST_CASE("apply(Save) persists a valid draft")
     FakeConfigStore store;
     CommissioningSession session(store);
     session.apply(ParsedCommand::setId(3));
-    for (int i = 0; i < 8; ++i)
-    {
-        session.apply(ParsedCommand::setTurnout(i, makeTurnoutConfig(i + 1, 100 + i, 200 + i)));
-    }
+    session.apply(ParsedCommand::setTurnout(0, makeTurnoutConfig(1, 13, 36)));
 
     CommissioningResult result = session.apply(ParsedCommand::save());
 
     REQUIRE(result.response == "OK: saved");
     REQUIRE_FALSE(result.rebootRequested);
     REQUIRE(store.load().id() == NodeId(3));
+}
+
+TEST_CASE("a serial save refuses to assign a reserved GPIO to a turnout")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    session.apply(CommandLineParser::parse("id 3"));
+    session.apply(CommandLineParser::parse("turnout 1 pin 2 fb 36 orientation normal settle 50 timeout 200"));
+
+    CommissioningResult result = session.apply(CommandLineParser::parse("save"));
+
+    REQUIRE(result.response.find("Turnout 1 output pin 2") != std::string::npos);
+    REQUIRE_FALSE(store.saved().has_value());
 }
 
 TEST_CASE("apply(Reboot) requests a reboot without persisting")

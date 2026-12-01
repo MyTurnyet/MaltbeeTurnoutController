@@ -8,6 +8,7 @@
 #include "domain/CommandLineParser.h"
 #include "domain/ParsedCommand.h"
 #include "domain/NodeConfig.h"
+#include "domain/TurnoutPins.h"
 
 class WebFormCommissioningAdapter
 {
@@ -18,18 +19,26 @@ public:
 
     std::string submit(const WebFormSubmission& form)
     {
-        std::vector<std::string> lines = buildCommandLines(form);
-
-        for (const std::string& line : lines)
+        if (form.clearWifiPassword && !form.wifiPassword.empty())
         {
-            CommissioningResult result = session_.apply(CommandLineParser::parse(line));
+            return "ERROR: Leave the WiFi password field blank to clear the saved password";
+        }
+
+        CommissioningSession staged = session_;
+        for (const std::string& line : buildCommandLines(form))
+        {
+            CommissioningResult result = staged.apply(CommandLineParser::parse(line));
             if (isError(result.response))
             {
                 return result.response;
             }
         }
 
-        CommissioningResult saveResult = session_.apply(ParsedCommand::save());
+        const bool useSubmittedPassword = form.clearWifiPassword || !form.wifiPassword.empty();
+        staged.apply(ParsedCommand::setWifi(form.wifiSsid,
+            useSubmittedPassword ? form.wifiPassword : session_.savedWifiPassword()));
+
+        CommissioningResult saveResult = session_.saveDraft(staged.draft());
         if (isError(saveResult.response))
         {
             return saveResult.response;
@@ -55,7 +64,6 @@ public:
         WebFormSubmission form;
         form.nodeId = config.id().value() == 0 ? "" : std::to_string(config.id().value());
         form.wifiSsid = config.wifi().ssid();
-        form.wifiPassword = config.wifi().password();
         form.brokerHost = config.broker().host();
         form.brokerPort = std::to_string(config.broker().port());
 
@@ -66,7 +74,8 @@ public:
             {
                 form.turnouts[i].locoNetAddress = std::to_string(config.locoNetAddresses()[i]);
             }
-            if (turnout.outputPin() == -1)
+            if (form.nodeId.empty() && turnout.outputPin() == TurnoutPins::kUnwired
+                && turnout.feedbackPin() == TurnoutPins::kUnwired)
             {
                 continue;
             }
@@ -91,13 +100,12 @@ private:
     {
         std::vector<std::string> lines;
         lines.push_back("id " + form.nodeId);
-        lines.push_back("wifi \"" + form.wifiSsid + "\" \"" + form.wifiPassword + "\"");
         lines.push_back("broker " + form.brokerHost + " " + form.brokerPort);
 
         for (size_t i = 0; i < form.turnouts.size(); ++i)
         {
             const WebFormTurnoutField& field = form.turnouts[i];
-            if (field.pin.empty())
+            if (field.pin.empty() && field.feedbackPin.empty())
             {
                 continue;
             }

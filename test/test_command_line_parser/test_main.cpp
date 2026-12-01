@@ -74,6 +74,22 @@ TEST_CASE("parses turnout command with inverted orientation")
     REQUIRE(command.turnoutConfig().orientation().toLevel(TurnoutPosition::closed()) == Level::High);
 }
 
+TEST_CASE("rejects negative turnout timings before converting to a duration")
+{
+    REQUIRE(CommandLineParser::parse(
+        "turnout 1 pin 13 fb 36 orientation normal settle -1 timeout 200").type() == CommandType::Invalid);
+    REQUIRE(CommandLineParser::parse(
+        "turnout 1 pin 13 fb 36 orientation normal settle 50 timeout -1").type() == CommandType::Invalid);
+}
+
+TEST_CASE("a turnout may have no settling delay but must have a movement timeout")
+{
+    REQUIRE(CommandLineParser::parse(
+        "turnout 1 pin 13 fb 36 orientation normal settle 0 timeout 1").type() == CommandType::SetTurnout);
+    REQUIRE(CommandLineParser::parse(
+        "turnout 1 pin 13 fb 36 orientation normal settle 0 timeout 0").type() == CommandType::Invalid);
+}
+
 TEST_CASE("rejects turnout number out of range")
 {
     REQUIRE(CommandLineParser::parse(

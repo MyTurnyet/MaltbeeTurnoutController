@@ -95,7 +95,7 @@ TEST_CASE("render marks the saved node id as selected")
     REQUIRE(html.find("disabled selected hidden") == std::string::npos);
 }
 
-TEST_CASE("render HTML-escapes the WiFi SSID and password")
+TEST_CASE("render HTML-escapes the WiFi SSID and keeps the password field blank")
 {
     WebFormSubmission values;
     values.wifiSsid = "Tom & Jerry's";
@@ -105,7 +105,9 @@ TEST_CASE("render HTML-escapes the WiFi SSID and password")
     std::string html = SetupFormRenderer::render(values);
 
     REQUIRE(html.find("name='wifi_ssid' value='Tom &amp; Jerry&#39;s'") != std::string::npos);
-    REQUIRE(html.find("name='wifi_password' type='password' value='pa&quot;ss'") != std::string::npos);
+    REQUIRE(html.find("name='wifi_password' type='password' value=''") != std::string::npos);
+    REQUIRE(html.find("pa&quot;ss") == std::string::npos);
+    REQUIRE(html.find("name='clear_wifi_password' type='checkbox'") != std::string::npos);
 }
 
 TEST_CASE("render pre-fills the broker host octet boxes from a saved IP")
@@ -204,6 +206,29 @@ TEST_CASE("render selects a saved pin over the documented default")
     REQUIRE(pinSelect.find("<option value='13' selected>13</option>") == std::string::npos);
 }
 
+TEST_CASE("render retains an intentionally unwired pin in its dropdown")
+{
+    WebFormSubmission values;
+    values.turnouts[0].pin = "-1";
+    values.turnouts[0].feedbackPin = "-1";
+
+    std::string html = SetupFormRenderer::render(values);
+
+    REQUIRE(extractSelect(html, "t1_pin").find("<option value='-1' selected>") != std::string::npos);
+    REQUIRE(extractSelect(html, "t1_fb").find("<option value='-1' selected>") != std::string::npos);
+}
+
+TEST_CASE("render identifies an unavailable saved GPIO instead of selecting a different one")
+{
+    WebFormSubmission values;
+    values.turnouts[0].pin = "2";
+
+    std::string html = SetupFormRenderer::render(values);
+
+    REQUIRE(extractSelect(html, "t1_pin").find("<option value='2' selected>2 (unavailable)</option>")
+        != std::string::npos);
+}
+
 TEST_CASE("render defaults orientation to normal when unset and reflects a saved inverted value")
 {
     WebFormSubmission values;
@@ -225,8 +250,8 @@ TEST_CASE("render defaults settle and timeout when unset and reflects saved valu
 
     std::string html = SetupFormRenderer::render(values);
 
-    REQUIRE(html.find("name='t1_settle' type='number' value='500'") != std::string::npos);
-    REQUIRE(html.find("name='t1_timeout' type='number' value='4000'") != std::string::npos);
+    REQUIRE(html.find("name='t1_settle' type='number' value='500' min='0'") != std::string::npos);
+    REQUIRE(html.find("name='t1_timeout' type='number' value='4000' min='1'") != std::string::npos);
     REQUIRE(html.find("name='t3_settle' type='number' value='750'") != std::string::npos);
     REQUIRE(html.find("name='t3_timeout' type='number' value='6000'") != std::string::npos);
 }

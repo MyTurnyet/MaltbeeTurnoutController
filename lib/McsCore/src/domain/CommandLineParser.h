@@ -183,6 +183,10 @@ private:
         {
             return ParsedCommand::invalid("turnout: n must be 1-8");
         }
+        if (settleMs < 0 || timeoutMs <= 0)
+        {
+            return ParsedCommand::invalid("turnout: settle must be nonnegative and timeout must be positive");
+        }
 
         Orientation orientation = Orientation::normal();
         if (tokens[7] == "inverted")

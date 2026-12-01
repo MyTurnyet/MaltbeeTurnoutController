@@ -63,6 +63,7 @@ private:
         form.nodeId = webServer_.arg("id").c_str();
         form.wifiSsid = webServer_.arg("wifi_ssid").c_str();
         form.wifiPassword = webServer_.arg("wifi_password").c_str();
+        form.clearWifiPassword = webServer_.arg("clear_wifi_password") == "1";
         std::string brokerHostOctet1 = webServer_.arg("broker_host_1").c_str();
         std::string brokerHostOctet2 = webServer_.arg("broker_host_2").c_str();
         std::string brokerHostOctet3 = webServer_.arg("broker_host_3").c_str();
