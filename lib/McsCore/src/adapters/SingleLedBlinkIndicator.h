@@ -3,8 +3,8 @@
 #include "ports/BootModeIndicator.h"
 #include "ports/DigitalOutput.h"
 #include "ports/Clock.h"
+#include "domain/Duration.h"
 #include "domain/SteadyBlinker.h"
-#include "domain/Instant.h"
 
 class SingleLedBlinkIndicator : public BootModeIndicator
 {
@@ -27,7 +27,7 @@ public:
     {
         if (active_)
         {
-            led_.write(blinker_.levelAt(clock_.now() - Instant(0)));
+            led_.write(blinker_.levelAt(Duration(clock_.nowMilliseconds())));
         }
     }
 

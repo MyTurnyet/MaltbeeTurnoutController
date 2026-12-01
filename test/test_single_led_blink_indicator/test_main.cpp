@@ -3,7 +3,7 @@
 
 #include "adapters/SingleLedBlinkIndicator.h"
 #include "support/FakeDigitalOutput.h"
-#include "support/FakeClock.h"
+#include "testing/FakeClock.h"
 
 TEST_CASE("SingleLedBlinkIndicator blinks High at the start of WirelessSetup")
 {
@@ -24,7 +24,7 @@ TEST_CASE("SingleLedBlinkIndicator blinks Low after the half period in WirelessS
     SingleLedBlinkIndicator indicator(led, clock, Duration(100));
 
     indicator.show(BootMode::WirelessSetup);
-    clock.advanceBy(Duration(100));
+    clock.advanceBy(100);
     indicator.update();
 
     REQUIRE(led.level() == Level::Low);
