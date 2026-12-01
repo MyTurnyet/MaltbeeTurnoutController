@@ -76,3 +76,4 @@ __pycache__/
 
 # Keep empty project directories if they contain .gitkeep files
 !.gitkeep
+/.pre-commit-config.yaml
