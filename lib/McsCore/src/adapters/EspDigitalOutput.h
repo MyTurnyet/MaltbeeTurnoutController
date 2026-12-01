@@ -12,12 +12,18 @@ class EspDigitalOutput : public DigitalOutput
 public:
     explicit EspDigitalOutput(int pin) : pin_(pin)
     {
-        pinMode(pin_, OUTPUT);
+        if (pin_ >= 0)
+        {
+            pinMode(pin_, OUTPUT);
+        }
     }
 
     void write(Level level) override
     {
-        digitalWrite(pin_, level == Level::High ? HIGH : LOW);
+        if (pin_ >= 0)
+        {
+            digitalWrite(pin_, level == Level::High ? HIGH : LOW);
+        }
     }
 
 private:

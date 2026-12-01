@@ -3,6 +3,7 @@
 #ifdef ARDUINO
 
 #include <array>
+#include <cstddef>
 #include <string>
 
 #include "domain/NodeConfig.h"
@@ -16,7 +17,6 @@
 #include "adapters/ArduinoClock.h"
 #include "adapters/EspDigitalOutput.h"
 #include "adapters/EspDigitalInput.h"
-#include "adapters/NvsConfigStore.h"
 #include "adapters/WiFiLink.h"
 #include "adapters/MqttLink.h"
 #include "adapters/EspDeviceIdentity.h"
@@ -34,12 +34,17 @@
 class ControllerNode
 {
 public:
-    ControllerNode()
+    explicit ControllerNode(const NodeConfig& config) : config_(config)
     {
     }
 
     void begin()
     {
+        for (std::size_t channel = 0; channel < outputs_.size(); ++channel)
+        {
+            outputs_[channel].write(config_.turnouts()[channel].orientation().toLevel(kInitialPosition));
+        }
+
         wifiLink_.begin(config_.wifi().ssid(), config_.wifi().password());
         mqttLink_.begin(config_.broker().host(), config_.broker().port());
 
@@ -108,9 +113,9 @@ private:
     static constexpr unsigned long kLinkRetryMs = 5000;
     static constexpr unsigned long kBrokerLookupIntervalMs = 60000;
     static constexpr unsigned long kPositionRepublishMs = 30000;
+    inline static const TurnoutPosition kInitialPosition = TurnoutPosition::closed();
 
-    NvsConfigStore configStore_;
-    const NodeConfig config_{configStore_.load()};
+    const NodeConfig config_;
     ArduinoClock clock_;
 
     std::array<EspDigitalOutput, 8> outputs_{
@@ -156,35 +161,35 @@ private:
         std::array<Turnout, 8>{
             Turnout(globalTurnoutId(config_, 1), outputs_[0], config_.turnouts()[0].orientation(),
                     FeedbackSensor(inputs_[0], config_.turnouts()[0].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[0].movementTimeout(), config_.turnouts()[0].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[0].movementTimeout(), config_.turnouts()[0].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 2), outputs_[1], config_.turnouts()[1].orientation(),
                     FeedbackSensor(inputs_[1], config_.turnouts()[1].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[1].movementTimeout(), config_.turnouts()[1].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[1].movementTimeout(), config_.turnouts()[1].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 3), outputs_[2], config_.turnouts()[2].orientation(),
                     FeedbackSensor(inputs_[2], config_.turnouts()[2].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[2].movementTimeout(), config_.turnouts()[2].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[2].movementTimeout(), config_.turnouts()[2].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 4), outputs_[3], config_.turnouts()[3].orientation(),
                     FeedbackSensor(inputs_[3], config_.turnouts()[3].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[3].movementTimeout(), config_.turnouts()[3].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[3].movementTimeout(), config_.turnouts()[3].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 5), outputs_[4], config_.turnouts()[4].orientation(),
                     FeedbackSensor(inputs_[4], config_.turnouts()[4].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[4].movementTimeout(), config_.turnouts()[4].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[4].movementTimeout(), config_.turnouts()[4].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 6), outputs_[5], config_.turnouts()[5].orientation(),
                     FeedbackSensor(inputs_[5], config_.turnouts()[5].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[5].movementTimeout(), config_.turnouts()[5].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[5].movementTimeout(), config_.turnouts()[5].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 7), outputs_[6], config_.turnouts()[6].orientation(),
                     FeedbackSensor(inputs_[6], config_.turnouts()[6].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[6].movementTimeout(), config_.turnouts()[6].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[6].movementTimeout(), config_.turnouts()[6].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 8), outputs_[7], config_.turnouts()[7].orientation(),
                     FeedbackSensor(inputs_[7], config_.turnouts()[7].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(TurnoutPosition::closed(), config_.turnouts()[7].movementTimeout(), config_.turnouts()[7].settleDuration()),
+                    TurnoutMotion(kInitialPosition, config_.turnouts()[7].movementTimeout(), config_.turnouts()[7].settleDuration()),
                     positionReporter_)}};
 
     PeriodicPositionRepublisher republisher_{registry_, Duration(kPositionRepublishMs)};
