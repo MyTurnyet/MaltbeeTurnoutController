@@ -32,6 +32,34 @@ TEST_CASE("CommissioningSession starts from the store's loaded config")
     REQUIRE(session.draft() == NodeConfig::factoryDefault());
 }
 
+TEST_CASE("unreadable flash provides a factory draft for recovery")
+{
+    FakeConfigStore store;
+    store.readFails = true;
+    CommissioningSession session(store);
+
+    REQUIRE(session.draft() == NodeConfig::factoryDefault());
+    REQUIRE_FALSE(session.savedWifiPassword().has_value());
+}
+
+TEST_CASE("a failed serial save keeps the draft available for retry")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    session.apply(ParsedCommand::setId(3));
+    store.writeFails = true;
+
+    const auto failure = session.apply(ParsedCommand::save());
+    REQUIRE(failure.response.find("could not save") != std::string::npos);
+    REQUIRE_FALSE(failure.rebootRequested);
+    REQUIRE(session.draft().id() == NodeId(3));
+    REQUIRE_FALSE(store.saved().has_value());
+
+    store.writeFails = false;
+    REQUIRE(session.apply(ParsedCommand::save()).response == "OK: saved");
+    REQUIRE(store.load()->id() == NodeId(3));
+}
+
 TEST_CASE("apply(SetId) updates the draft id")
 {
     FakeConfigStore store;
@@ -115,7 +143,7 @@ TEST_CASE("apply(Save) persists a valid draft")
 
     REQUIRE(result.response == "OK: saved");
     REQUIRE_FALSE(result.rebootRequested);
-    REQUIRE(store.load().id() == NodeId(3));
+    REQUIRE(store.load()->id() == NodeId(3));
 }
 
 TEST_CASE("a serial save refuses to assign a reserved GPIO to a turnout")

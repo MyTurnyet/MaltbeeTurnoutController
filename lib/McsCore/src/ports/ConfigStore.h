@@ -1,11 +1,14 @@
 #pragma once
 
+#include <optional>
+
 #include "domain/NodeConfig.h"
 
 class ConfigStore
 {
 public:
     virtual ~ConfigStore() = default;
-    virtual void save(const NodeConfig& config) = 0;
-    virtual NodeConfig load() = 0;
+    virtual bool save(const NodeConfig& config) = 0;
+    // A fresh store returns factory defaults. An unreadable store returns no config.
+    virtual std::optional<NodeConfig> load() = 0;
 };

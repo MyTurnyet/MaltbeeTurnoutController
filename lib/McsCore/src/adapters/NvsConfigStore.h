@@ -2,96 +2,192 @@
 
 #ifdef ARDUINO
 
-#include <Preferences.h>
+#include <nvs.h>
 
+#include <cstdint>
+#include <cstring>
+#include <optional>
 #include <string>
+#include <utility>
 
+#include "adapters/NodeConfigRecord.h"
 #include "ports/ConfigStore.h"
-#include "domain/NodeConfig.h"
-#include "domain/NodeId.h"
-#include "domain/WifiCredentials.h"
-#include "domain/BrokerAddress.h"
-#include "domain/TurnoutConfig.h"
-#include "domain/TurnoutId.h"
-#include "domain/Orientation.h"
-#include "domain/TurnoutPosition.h"
-#include "domain/Level.h"
-#include "domain/Duration.h"
 
 class NvsConfigStore : public ConfigStore
 {
 public:
-    void save(const NodeConfig& config) override
+    bool save(const NodeConfig& config) override
     {
-        Preferences prefs;
-        prefs.begin(kNamespace, false);
-
-        prefs.putInt("id", config.id().value());
-        prefs.putString("wssid", config.wifi().ssid().c_str());
-        prefs.putString("wpass", config.wifi().password().c_str());
-        prefs.putString("bhost", config.broker().host().c_str());
-        prefs.putInt("bport", config.broker().port());
-
-        for (int i = 0; i < 8; ++i)
+        const auto encoded = NodeConfigRecord::encode(config);
+        nvs_handle_t handle;
+        if (!encoded || nvs_open(kNamespace, NVS_READWRITE, &handle) != ESP_OK)
         {
-            const TurnoutConfig& turnout = config.turnouts()[i];
-            std::string prefix = "t" + std::to_string(i);
-            prefs.putInt((prefix + "op").c_str(), turnout.outputPin());
-            prefs.putInt((prefix + "fp").c_str(), turnout.feedbackPin());
-            prefs.putInt((prefix + "ad").c_str(), config.locoNetAddresses()[i]);
-            prefs.putBool((prefix + "iv").c_str(), isInverted(turnout.orientation()));
-            prefs.putULong((prefix + "se").c_str(), turnout.settleDuration().milliseconds());
-            prefs.putULong((prefix + "mt").c_str(), turnout.movementTimeout().milliseconds());
+            return false;
         }
 
-        prefs.end();
+        const bool saved = nvs_set_blob(handle, kRecordKey, encoded->data(), encoded->size()) == ESP_OK
+            && nvs_commit(handle) == ESP_OK;
+        nvs_close(handle);
+        return saved;
     }
 
-    NodeConfig load() override
+    std::optional<NodeConfig> load() override
     {
-        Preferences prefs;
-        prefs.begin(kNamespace, true);
-
-        NodeConfig config = NodeConfig::factoryDefault();
-
-        config = config.withId(NodeId(prefs.getInt("id", config.id().value())));
-        config = config.withWifi(WifiCredentials(
-            prefs.getString("wssid", config.wifi().ssid().c_str()).c_str(),
-            prefs.getString("wpass", config.wifi().password().c_str()).c_str()));
-        config = config.withBroker(BrokerAddress(
-            prefs.getString("bhost", config.broker().host().c_str()).c_str(),
-            prefs.getInt("bport", config.broker().port())));
-
-        for (int i = 0; i < 8; ++i)
+        nvs_handle_t handle;
+        const auto status = nvs_open(kNamespace, NVS_READONLY, &handle);
+        if (status == ESP_ERR_NVS_NOT_FOUND)
         {
-            const TurnoutConfig& fallback = config.turnouts()[i];
-            std::string prefix = "t" + std::to_string(i);
-            int outputPin = prefs.getInt((prefix + "op").c_str(), fallback.outputPin());
-            int feedbackPin = prefs.getInt((prefix + "fp").c_str(), fallback.feedbackPin());
-            bool inverted = prefs.getBool((prefix + "iv").c_str(), isInverted(fallback.orientation()));
-            unsigned long settle = prefs.getULong((prefix + "se").c_str(), fallback.settleDuration().milliseconds());
-            unsigned long timeout = prefs.getULong((prefix + "mt").c_str(), fallback.movementTimeout().milliseconds());
-
-            config = config.withTurnout(i, TurnoutConfig(
-                fallback.id(),
-                outputPin,
-                feedbackPin,
-                inverted ? Orientation::inverted() : Orientation::normal(),
-                Duration(settle),
-                Duration(timeout)));
-            config = config.withLocoNetAddress(i, prefs.getInt((prefix + "ad").c_str(), config.locoNetAddresses()[i]));
+            return NodeConfig::factoryDefault();
         }
-
-        prefs.end();
+        if (status != ESP_OK)
+        {
+            return std::nullopt;
+        }
+        auto config = loadOpenedNamespace(handle);
+        nvs_close(handle);
         return config;
     }
 
 private:
     static constexpr const char* kNamespace = "mcs-cfg";
+    static constexpr const char* kRecordKey = "config";
 
-    static bool isInverted(Orientation orientation)
+    static std::optional<NodeConfig> loadOpenedNamespace(nvs_handle_t handle)
     {
-        return orientation.toLevel(TurnoutPosition::closed()) == Level::High;
+        std::size_t length = 0;
+        const auto status = nvs_get_blob(handle, kRecordKey, nullptr, &length);
+        if (keyIsMissing(handle, status, kRecordKey))
+        {
+            // Legacy data remains available until the first successful save of a record.
+            return loadLegacy(handle);
+        }
+        if (status != ESP_OK || length < NodeConfigRecord::kMinEncodedBytes
+            || length > NodeConfigRecord::kMaxEncodedBytes)
+        {
+            return std::nullopt;
+        }
+        NodeConfigRecord::Bytes bytes(length);
+        if (nvs_get_blob(handle, kRecordKey, bytes.data(), &length) != ESP_OK || length != bytes.size())
+        {
+            return std::nullopt;
+        }
+        return NodeConfigRecord::decode(bytes);
+    }
+
+    static bool keyIsMissing(nvs_handle_t handle, esp_err_t status, const char* key)
+    {
+        if (status != ESP_ERR_NVS_NOT_FOUND)
+        {
+            return false;
+        }
+
+        // ESP-IDF 4.4's typed reads can report NOT_FOUND for a different type.
+        // Ensure a same-name entry does not silently trigger a legacy/default read.
+        auto iterator = nvs_entry_find(NVS_DEFAULT_PART_NAME, kNamespace, NVS_TYPE_ANY);
+        if (iterator == nullptr)
+        {
+            // A null iterator also signals allocation failure. Verify the namespace is empty.
+            std::size_t usedEntries = 0;
+            return nvs_get_used_entry_count(handle, &usedEntries) == ESP_OK && usedEntries == 0;
+        }
+        while (iterator != nullptr)
+        {
+            nvs_entry_info_t entry;
+            nvs_entry_info(iterator, &entry);
+            if (std::strcmp(entry.key, key) == 0)
+            {
+                nvs_release_iterator(iterator);
+                return false;
+            }
+            iterator = nvs_entry_next(iterator);
+        }
+        return true;
+    }
+
+    template <typename Value>
+    static bool readLegacyValue(nvs_handle_t handle, const char* key, Value& value,
+        esp_err_t (*get)(nvs_handle_t, const char*, Value*))
+    {
+        const auto status = get(handle, key, &value);
+        return status == ESP_OK || keyIsMissing(handle, status, key);
+    }
+
+    static bool readLegacyString(nvs_handle_t handle, const char* key, std::string& value)
+    {
+        std::size_t length = 0;
+        const auto status = nvs_get_str(handle, key, nullptr, &length);
+        if (keyIsMissing(handle, status, key))
+        {
+            return true;
+        }
+        if (status != ESP_OK || length == 0 || length > NodeConfigRecord::kMaxStringBytes + 1)
+        {
+            return false;
+        }
+        std::string buffer(length, '\0');
+        if (nvs_get_str(handle, key, buffer.data(), &length) != ESP_OK || length != buffer.size()
+            || buffer.back() != '\0')
+        {
+            return false;
+        }
+        buffer.pop_back();
+        value = std::move(buffer);
+        return true;
+    }
+
+    static std::optional<NodeConfig> loadLegacy(nvs_handle_t handle)
+    {
+        NodeConfig config = NodeConfig::factoryDefault();
+        int32_t nodeId = config.id().value();
+        int32_t brokerPort = config.broker().port();
+        std::string ssid = config.wifi().ssid();
+        std::string password = config.wifi().password();
+        std::string host = config.broker().host();
+        if (!readLegacyValue(handle, "id", nodeId, nvs_get_i32)
+            || !readLegacyString(handle, "wssid", ssid)
+            || !readLegacyString(handle, "wpass", password)
+            || !readLegacyString(handle, "bhost", host)
+            || !readLegacyValue(handle, "bport", brokerPort, nvs_get_i32))
+        {
+            return std::nullopt;
+        }
+        config = config.withId(NodeId(nodeId))
+            .withWifi(WifiCredentials(std::move(ssid), std::move(password)))
+            .withBroker(BrokerAddress(std::move(host), brokerPort));
+
+        for (std::size_t index = 0; index < config.turnouts().size(); ++index)
+        {
+            if (!readLegacyTurnout(handle, static_cast<int>(index), config))
+            {
+                return std::nullopt;
+            }
+        }
+        return config;
+    }
+
+    static bool readLegacyTurnout(nvs_handle_t handle, int index, NodeConfig& config)
+    {
+        const TurnoutConfig& fallback = config.turnouts()[index];
+        int32_t outputPin = fallback.outputPin();
+        int32_t feedbackPin = fallback.feedbackPin();
+        int32_t address = config.locoNetAddresses()[index];
+        uint8_t inverted = fallback.orientation().isInverted() ? 1 : 0;
+        uint32_t settle = fallback.settleDuration().milliseconds();
+        uint32_t timeout = fallback.movementTimeout().milliseconds();
+        const std::string prefix = "t" + std::to_string(index);
+        if (!readLegacyValue(handle, (prefix + "op").c_str(), outputPin, nvs_get_i32)
+            || !readLegacyValue(handle, (prefix + "fp").c_str(), feedbackPin, nvs_get_i32)
+            || !readLegacyValue(handle, (prefix + "ad").c_str(), address, nvs_get_i32)
+            || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8)
+            || !readLegacyValue(handle, (prefix + "se").c_str(), settle, nvs_get_u32)
+            || !readLegacyValue(handle, (prefix + "mt").c_str(), timeout, nvs_get_u32))
+        {
+            return false;
+        }
+        config = config.withTurnout(index, TurnoutConfig(fallback.id(), outputPin, feedbackPin,
+            inverted == 1 ? Orientation::inverted() : Orientation::normal(), Duration(settle), Duration(timeout)))
+            .withLocoNetAddress(index, address);
+        return true;
     }
 };
 

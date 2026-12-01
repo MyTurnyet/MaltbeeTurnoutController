@@ -118,7 +118,7 @@ void setup()
     setupRequestStore = &requestStore;
     bool wirelessSetupRequested = requestStore.consumeRequest();
 
-    NodeConfig config = commissioningStore.load();
+    const NodeConfig& config = commissioningSession.draft();
     BootMode mode = BootModeSelector::select(config, wirelessSetupRequested);
 
     // Shared with the runtime identify/setup-mode triggers below - same

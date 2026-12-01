@@ -8,16 +8,25 @@
 class FakeConfigStore : public ConfigStore
 {
 public:
-    void save(const NodeConfig& config) override
+    bool save(const NodeConfig& config) override
     {
+        if (writeFails)
+        {
+            return false;
+        }
         saved_ = config;
+        return true;
     }
 
-    NodeConfig load() override
+    std::optional<NodeConfig> load() override
     {
+        if (readFails)
+        {
+            return std::nullopt;
+        }
         if (saved_.has_value())
         {
-            return *saved_;
+            return saved_;
         }
 
         return NodeConfig::factoryDefault();
@@ -27,6 +36,9 @@ public:
     {
         return saved_;
     }
+
+    bool readFails = false;
+    bool writeFails = false;
 
 private:
     std::optional<NodeConfig> saved_;

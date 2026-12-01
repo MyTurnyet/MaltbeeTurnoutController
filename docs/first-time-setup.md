@@ -89,6 +89,9 @@ Press **Save**.
 - If validation fails, you'll see a message starting with `ERROR:`. Check
   that the node ID is in range, the pins match the board and their roles, and
   the movement timeout is positive. Return to the form and try again.
+- If the board cannot read a saved password, enter it again or explicitly
+  clear it for an open network. If it reports a flash write error, it stays
+  in setup so you can retry the save.
 
 ## Step 5: Confirm It's Running
 
@@ -121,6 +124,12 @@ new WiFi network, or fix a duplicate node ID — by repeating Step 1. Holding
 BOOT for 3 seconds during normal operation, then releasing it, always
 re-enters setup mode, even on a board that's already configured and
 working.
+
+After a firmware upgrade, the board can read settings saved by earlier
+versions. The first successful save stores the entire configuration together.
+If you reinstall older firmware afterward, it will read any existing legacy
+settings. Changes saved by the newer firmware are visible only to firmware
+that understands the new record.
 
 ## Troubleshooting
 

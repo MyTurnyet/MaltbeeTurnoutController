@@ -34,9 +34,17 @@ public:
             }
         }
 
-        const bool useSubmittedPassword = form.clearWifiPassword || !form.wifiPassword.empty();
-        staged.apply(ParsedCommand::setWifi(form.wifiSsid,
-            useSubmittedPassword ? form.wifiPassword : session_.savedWifiPassword()));
+        std::string password = form.wifiPassword;
+        if (password.empty() && !form.clearWifiPassword)
+        {
+            const auto savedPassword = session_.savedWifiPassword();
+            if (!savedPassword)
+            {
+                return "ERROR: could not read the saved WiFi password. Enter a password or explicitly clear it.";
+            }
+            password = *savedPassword;
+        }
+        staged.apply(ParsedCommand::setWifi(form.wifiSsid, password));
 
         CommissioningResult saveResult = session_.saveDraft(staged.draft());
         if (isError(saveResult.response))

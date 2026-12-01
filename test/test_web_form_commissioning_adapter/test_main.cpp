@@ -303,6 +303,47 @@ TEST_CASE("an initial web submission can use an open network")
     REQUIRE(store.saved()->wifi().password().empty());
 }
 
+TEST_CASE("a blank web password aborts save when stored configuration cannot be read")
+{
+    FakeConfigStore store;
+    const NodeConfig saved = seededConfig();
+    store.save(saved);
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    WebFormSubmission form = fullyValidSubmission();
+    form.wifiPassword.clear();
+    store.readFails = true;
+
+    REQUIRE(adapter.submit(form).find("could not read") != std::string::npos);
+    REQUIRE(store.saved() == saved);
+    REQUIRE(session.draft() == saved);
+    REQUIRE_FALSE(adapter.rebootRequested());
+
+    form.wifiPassword = "replacement";
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->wifi().password() == "replacement");
+}
+
+TEST_CASE("a web write failure leaves the draft intact and allows a retry")
+{
+    FakeConfigStore store;
+    const NodeConfig saved = seededConfig();
+    store.save(saved);
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    WebFormSubmission form = fullyValidSubmission();
+    store.writeFails = true;
+
+    REQUIRE(adapter.submit(form).find("could not save") != std::string::npos);
+    REQUIRE(store.saved() == saved);
+    REQUIRE(session.draft() == saved);
+    REQUIRE_FALSE(adapter.rebootRequested());
+
+    store.writeFails = false;
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->wifi().password() == form.wifiPassword);
+}
+
 TEST_CASE("web commissioning explicitly clears a saved password for open Wi-Fi")
 {
     FakeConfigStore store;

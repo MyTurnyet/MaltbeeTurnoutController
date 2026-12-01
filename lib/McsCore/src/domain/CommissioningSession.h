@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,7 +26,7 @@ class CommissioningSession
 {
 public:
     explicit CommissioningSession(ConfigStore& store)
-        : store_(store), draft_(store.load())
+        : store_(store), draft_(store.load().value_or(NodeConfig::factoryDefault()))
     {
     }
 
@@ -34,9 +35,14 @@ public:
         return draft_;
     }
 
-    std::string savedWifiPassword() const
+    std::optional<std::string> savedWifiPassword() const
     {
-        return store_.load().wifi().password();
+        const auto config = store_.load();
+        if (!config)
+        {
+            return std::nullopt;
+        }
+        return config->wifi().password();
     }
 
     CommissioningResult apply(const ParsedCommand& command)
@@ -96,7 +102,10 @@ public:
             return {response, false};
         }
 
-        store_.save(candidate);
+        if (!store_.save(candidate))
+        {
+            return {"ERROR: could not save configuration to flash", false};
+        }
         draft_ = std::move(candidate);
         return {"OK: saved", false};
     }
