@@ -152,15 +152,18 @@ timeout — hence extracted rather than duplicated inline.
 
 ### `TurnoutMotion`
 
-The state machine. Owns transitions and nothing else. States: `AtRest`,
-`Moving`, `Settling`, `Faulted`.
+The state machine owns the transitions between `AtRest`, `Moving`,
+`Settling`, `Reacquiring` and `Faulted`.
 
 | Trigger | From | To |
 |---|---|---|
-| Command received | any | Moving (arm timeout) |
-| Feedback matches target | Moving | Settling (arm settle) |
-| Settle deadline expires | Settling | AtRest |
-| Timeout expires without feedback | Moving | Faulted |
+| Command requests motion | any | Moving (arm movement timeout) |
+| Feedback matches target on the first approach | Moving | Settling (start the settle delay) |
+| Feedback matches target before the original movement timeout | Reacquiring | Settling (start a fresh settle delay) |
+| Settle deadline expires with matching feedback | Settling | AtRest |
+| Feedback goes missing or disagrees within the original movement timeout | Settling | Reacquiring |
+| Feedback goes missing or disagrees with no movement time remaining | Settling | Faulted |
+| Movement timeout expires before target feedback arrives | Moving or Reacquiring | Faulted |
 | Feedback contradicts while at rest | AtRest | Faulted |
 | Feedback matches last target | Faulted | Settling (self-heal) |
 
@@ -169,8 +172,8 @@ The state machine. Owns transitions and nothing else. States: `AtRest`,
 `TurnoutState state() const`. **Decided separate from `Turnout`** — with no
 ports of its own, the ~15 transition-table tests need zero test doubles.
 Merged into `Turnout`, each test would need four doubles wired up first.
-`MotionState` stays private; only `TurnoutState` is exposed via `state()`
-(Moving vs. Settling is an internal distinction).
+`state()` exposes `TurnoutState::Moving` during movement, settling, and
+reacquisition.
 
 ### `Turnout`
 
@@ -534,9 +537,10 @@ it reads as a "bridges enabled" lamp.
 | `MotorDriverEnable` | Domain | `enable()` / `disable()` over a `DigitalOutput` — owns the intent "the TB6612 bridges are live". Writes nothing on construction, so the composition root states the opening level explicitly. Pure — no `Clock`, no hardware. |
 
 `src/main.cpp` calls `disable()` before `ControllerNode` constructs the eight
-turnout outputs, and `enable()` only in `BootMode::Normal` after
-`node->begin()`. `WirelessSetup` and `NeedsCommissioning` leave it low, so a
-board that is being configured cannot drive a turnout.
+turnout outputs. In `BootMode::Normal`, `node->begin()` sets each wired
+output to the level for `Closed` using its configured orientation. Only then
+does `src/main.cpp` call `enable()`. `WirelessSetup` and `NeedsCommissioning`
+keep the bridges disabled.
 
 `Loco2MqttCommandSource` exposes an edge-triggered `consumeReceived()` (read-and-
 clear), set only when a payload is successfully decoded and dispatched — not

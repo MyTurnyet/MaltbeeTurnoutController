@@ -1,6 +1,6 @@
 # Maltbee Turnout Controller
 
-Firmware for an ESP32-WROOM-32 board that drives up to 8 Tortoise slow-motion switch machines, commanded via JMRI over MQTT.
+Firmware for an ESP32-WROOM-32 board that drives up to eight Tortoise slow-motion switch machines. It receives JMRI turnout commands through Loco2MQTT and publishes turnout status based on physical feedback contacts.
 
 Built with Test-Driven Development and Hexagonal Architecture — domain and application logic is tested natively on a desktop, independent of the ESP32 hardware.
 
@@ -27,6 +27,10 @@ Setting up a board for the first time? See
 [docs/first-time-setup.md](docs/first-time-setup.md) — a wireless,
 no-computer-required walkthrough for customers.
 
-## Status
+## How the firmware is organized
 
-Foundation hardware-abstraction-layer ports are in place, built needs-driven and TDD'd against the native test environment: `Clock`, `DigitalOutput`, `PwmOutput` (`lib/McsCore/src/ports/`), each with a hand-written fake (`test/support/`). The first domain value objects (`Duration`, `Instant`, `Level`) and the first real domain class (`Debouncer`) are also in place under `lib/McsCore/src/domain/`, TDD'd with no test doubles needed. No ESP32 hardware adapters, MQTT/JMRI communication, or turnout-level domain classes (`TurnoutMotion`, `Turnout`) yet — those come next as real needs arise. See `docs/software-class-list.md` for the concrete turnout-controller class breakdown and `docs/superpowers/` for design and implementation history.
+- `src/main.cpp` selects the boot mode, assembles the ESP32 adapters, and runs the polling loop.
+- `lib/McsCore/src/domain/` contains turnout motion, feedback, and commissioning logic. `lib/McsCore/src/adapters/` connects it to GPIO, Wi-Fi, MQTT, USB serial, and flash storage.
+- `test/` exercises the domain and portable adapters on a desktop. The `esp32dev` build separately checks the Arduino code and hardware wiring in `main.cpp`.
+
+See [the software class list](docs/software-class-list.md) for the Loco2MQTT topics and class responsibilities.

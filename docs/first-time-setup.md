@@ -67,21 +67,28 @@ http://192.168.4.1
 Enter:
 
 - **Node ID** — the 1–16 number you chose for this board.
-- **WiFi SSID** / **WiFi Password** — your home network credentials.
+- **WiFi SSID** and **WiFi Password** are your home network credentials. The
+  password field is blank when you reopen setup. Leave it blank to keep the
+  saved password, or enter a new one to replace it. To switch to a network
+  that does not require a password, leave the field blank and select
+  **Clear saved password for an open network**.
 - **Broker Host** / **Broker Port** — your MQTT broker's address (e.g.
   `192.168.1.50`) and port (usually `1883`).
 - Under **Advanced: Turnout Wiring**, each channel's **LocoNet Address**.
   Leave it blank for a channel that isn't used; the board ignores that
   channel's commands.
+- The turnout pin selectors start with the board's standard wiring on a
+  fresh installation. On a configured board, they preserve saved choices.
+  Use **not wired** for an unused pin, and replace any pin marked
+  **unavailable** before saving.
 
 Press **Save**.
 
 - If everything is valid, the page will show `REBOOTING` and the board will
   restart, join your home WiFi, and connect to the broker.
-- If something's wrong (e.g. the node ID isn't a number 1–16, or the broker
-  port isn't a number), you'll see a message starting with `ERROR:` instead,
-  and nothing is saved. Go back (Step 1) and try again with corrected
-  values.
+- If validation fails, you'll see a message starting with `ERROR:`. Check
+  that the node ID is in range, the pins match the board and their roles, and
+  the movement timeout is positive. Return to the form and try again.
 
 ## Step 5: Confirm It's Running
 
@@ -129,6 +136,5 @@ working.
   never receives commands. Second, the channel's pin, feedback pin and
   orientation must match how the Tortoise is wired. Re-enter setup mode
   (Step 1) to fix either one.
-- **Forgot the WiFi password you entered, or need to redo it:** there's no
-  way to review saved settings from the wireless form — just re-enter setup
-  mode (Step 1) and submit the form again with corrected values.
+- **Need to replace the saved WiFi password:** re-enter setup mode (Step 1),
+  enter the new password, and press **Save**.
