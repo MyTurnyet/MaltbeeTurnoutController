@@ -7,15 +7,15 @@
 struct ReportedPosition
 {
     TurnoutId id;
-    TurnoutState state;
+    TurnoutPosition position;
 };
 
 class FakePositionReporter : public PositionReporter
 {
 public:
-    void report(TurnoutId id, TurnoutState state) override
+    void report(TurnoutId id, TurnoutPosition position) override
     {
-        reports_.push_back(ReportedPosition{id, state});
+        reports_.push_back(ReportedPosition{id, position});
     }
 
     const std::vector<ReportedPosition>& reports() const

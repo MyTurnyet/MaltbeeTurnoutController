@@ -82,17 +82,13 @@ public:
             {
                 form.turnouts[i].locoNetAddress = std::to_string(config.locoNetAddresses()[i]);
             }
-            if (form.nodeId.empty() && turnout.outputPin() == TurnoutPins::kUnwired
-                && turnout.feedbackPin() == TurnoutPins::kUnwired)
+            if (form.nodeId.empty() && turnout.outputPin() == TurnoutPins::kUnwired)
             {
                 continue;
             }
 
             form.turnouts[i].pin = std::to_string(turnout.outputPin());
-            form.turnouts[i].feedbackPin = std::to_string(turnout.feedbackPin());
             form.turnouts[i].orientation = turnout.orientation().isInverted() ? "inverted" : "normal";
-            form.turnouts[i].settleMs = std::to_string(turnout.settleDuration().milliseconds());
-            form.turnouts[i].timeoutMs = std::to_string(turnout.movementTimeout().milliseconds());
         }
 
         return form;
@@ -113,17 +109,14 @@ private:
         for (size_t i = 0; i < form.turnouts.size(); ++i)
         {
             const WebFormTurnoutField& field = form.turnouts[i];
-            if (field.pin.empty() && field.feedbackPin.empty())
+            if (field.pin.empty())
             {
                 continue;
             }
 
             lines.push_back("turnout " + std::to_string(i + 1)
                 + " pin " + field.pin
-                + " fb " + field.feedbackPin
-                + " orientation " + field.orientation
-                + " settle " + field.settleMs
-                + " timeout " + field.timeoutMs);
+                + " orientation " + field.orientation);
         }
 
         for (size_t i = 0; i < form.turnouts.size(); ++i)

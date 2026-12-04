@@ -2,7 +2,6 @@
 
 #include <cctype>
 #include <exception>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -10,7 +9,6 @@
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutConfig.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 
 class CommandLineParser
 {
@@ -38,7 +36,7 @@ public:
         {
             return parseSetBroker(tokens);
         }
-        if (keyword == "turnout" && tokens.size() == 12)
+        if (keyword == "turnout" && (tokens.size() == 6 || tokens.size() == 12))
         {
             return parseSetTurnout(tokens);
         }
@@ -160,45 +158,50 @@ private:
 
     static ParsedCommand parseSetTurnout(const std::vector<std::string>& tokens)
     {
-        // turnout <n> pin <gpio> fb <gpio> orientation <normal|inverted> settle <ms> timeout <ms>
-        //    0     1   2    3    4   5         6            7             8    9      10     11
-        if (tokens[2] != "pin" || tokens[4] != "fb" || tokens[6] != "orientation"
-            || tokens[8] != "settle" || tokens[10] != "timeout")
+        const bool legacy = tokens.size() == 12;
+        const size_t orientationIndex = legacy ? 6 : 4;
+        if (tokens[2] != "pin" || tokens[orientationIndex] != "orientation")
         {
             return ParsedCommand::invalid("turnout: malformed command");
         }
 
+        // Older serial scripts still send feedback and timing arguments.
+        if (legacy)
+        {
+            if (tokens[4] != "fb" || tokens[8] != "settle" || tokens[10] != "timeout")
+            {
+                return ParsedCommand::invalid("turnout: malformed command");
+            }
+            int ignored;
+            if (!parseInt(tokens[5], ignored) || !parseInt(tokens[9], ignored) || !parseInt(tokens[11], ignored))
+            {
+                return ParsedCommand::invalid("turnout: expected integers for fb/settle/timeout");
+            }
+        }
+
         int n;
         int outputPin;
-        int feedbackPin;
-        int settleMs;
-        int timeoutMs;
-        if (!parseInt(tokens[1], n) || !parseInt(tokens[3], outputPin) || !parseInt(tokens[5], feedbackPin)
-            || !parseInt(tokens[9], settleMs) || !parseInt(tokens[11], timeoutMs))
+        if (!parseInt(tokens[1], n) || !parseInt(tokens[3], outputPin))
         {
-            return ParsedCommand::invalid("turnout: expected integers for n/pin/fb/settle/timeout");
+            return ParsedCommand::invalid("turnout: expected integers for n/pin");
         }
 
         if (n < 1 || n > 8)
         {
             return ParsedCommand::invalid("turnout: n must be 1-8");
         }
-        if (settleMs < 0 || timeoutMs <= 0)
-        {
-            return ParsedCommand::invalid("turnout: settle must be nonnegative and timeout must be positive");
-        }
-
         Orientation orientation = Orientation::normal();
-        if (tokens[7] == "inverted")
+        const std::string& orientationName = tokens[orientationIndex + 1];
+        if (orientationName == "inverted")
         {
             orientation = Orientation::inverted();
         }
-        else if (tokens[7] != "normal")
+        else if (orientationName != "normal")
         {
             return ParsedCommand::invalid("turnout: orientation must be normal or inverted");
         }
 
-        TurnoutConfig config(TurnoutId(n), outputPin, feedbackPin, orientation, Duration(settleMs), Duration(timeoutMs));
+        TurnoutConfig config(TurnoutId(n), outputPin, orientation);
         return ParsedCommand::setTurnout(n - 1, config);
     }
 };

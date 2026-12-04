@@ -3,20 +3,15 @@
 #ifdef ARDUINO
 
 #include <array>
-#include <cstddef>
 #include <string>
 
 #include "domain/NodeConfig.h"
 #include "domain/TurnoutId.h"
-#include "domain/TurnoutPosition.h"
 #include "domain/Duration.h"
-#include "domain/FeedbackSensor.h"
-#include "domain/TurnoutMotion.h"
 #include "domain/Turnout.h"
 #include "domain/TurnoutRegistry.h"
 #include "adapters/ArduinoClock.h"
 #include "adapters/EspDigitalOutput.h"
-#include "adapters/EspDigitalInput.h"
 #include "adapters/WiFiLink.h"
 #include "adapters/MqttLink.h"
 #include "adapters/EspDeviceIdentity.h"
@@ -40,10 +35,7 @@ public:
 
     void begin()
     {
-        for (std::size_t channel = 0; channel < outputs_.size(); ++channel)
-        {
-            outputs_[channel].write(config_.turnouts()[channel].orientation().toLevel(kInitialPosition));
-        }
+        registry_.begin();
 
         wifiLink_.begin(config_.wifi().ssid(), config_.wifi().password());
         mqttLink_.begin(config_.broker().host(), config_.broker().port());
@@ -60,11 +52,11 @@ public:
         mqttLink_.poll();
         announcer_.update(mqttLink_.connected());
         commandSource_.poll();
+        registry_.tick();
         republisher_.update(clock_.now(), mqttLink_.connected());
-        registry_.tick(clock_.now());
     }
 
-    // Forces every turnout to republish its current status over MQTT,
+    // Forces every turnout to republish its last commanded position over MQTT,
     // regardless of whether it has changed since the last publish. Used by
     // the identify short-press so JMRI (or a human checking mosquitto_sub)
     // can get a full resync on demand.
@@ -93,27 +85,14 @@ public:
     }
 
 private:
-    // GPIO 34/35/36/39 are input-only on the ESP32-WROOM-32 and have no
-    // internal pull resistor; every other pin does.
-    static bool hasInternalPullUp(int pin)
-    {
-        return pin != 34 && pin != 35 && pin != 36 && pin != 39;
-    }
-
     static TurnoutId globalTurnoutId(const NodeConfig& config, int channel)
     {
         return TurnoutId(config.id().value() * 100 + channel);
     }
 
-    // Debounce window for raw feedback contact reads. Deliberately separate
-    // from TurnoutConfig's settleDuration (mechanical settle time) and
-    // movementTimeout (fault detection) - smooths electrical noise before
-    // the motion state machine ever sees a position.
-    static constexpr unsigned long kFeedbackDebounceMs = 20;
     static constexpr unsigned long kLinkRetryMs = 5000;
     static constexpr unsigned long kBrokerLookupIntervalMs = 60000;
     static constexpr unsigned long kPositionRepublishMs = 30000;
-    inline static const TurnoutPosition kInitialPosition = TurnoutPosition::closed();
 
     const NodeConfig config_;
     ArduinoClock clock_;
@@ -127,16 +106,6 @@ private:
         EspDigitalOutput(config_.turnouts()[5].outputPin()),
         EspDigitalOutput(config_.turnouts()[6].outputPin()),
         EspDigitalOutput(config_.turnouts()[7].outputPin())};
-
-    std::array<EspDigitalInput, 8> inputs_{
-        EspDigitalInput(config_.turnouts()[0].feedbackPin(), hasInternalPullUp(config_.turnouts()[0].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[1].feedbackPin(), hasInternalPullUp(config_.turnouts()[1].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[2].feedbackPin(), hasInternalPullUp(config_.turnouts()[2].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[3].feedbackPin(), hasInternalPullUp(config_.turnouts()[3].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[4].feedbackPin(), hasInternalPullUp(config_.turnouts()[4].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[5].feedbackPin(), hasInternalPullUp(config_.turnouts()[5].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[6].feedbackPin(), hasInternalPullUp(config_.turnouts()[6].feedbackPin())),
-        EspDigitalInput(config_.turnouts()[7].feedbackPin(), hasInternalPullUp(config_.turnouts()[7].feedbackPin()))};
 
     WiFiLink wifiLink_{clock_, kLinkRetryMs};
 
@@ -160,36 +129,20 @@ private:
         config_.id().value(),
         std::array<Turnout, 8>{
             Turnout(globalTurnoutId(config_, 1), outputs_[0], config_.turnouts()[0].orientation(),
-                    FeedbackSensor(inputs_[0], config_.turnouts()[0].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[0].movementTimeout(), config_.turnouts()[0].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 2), outputs_[1], config_.turnouts()[1].orientation(),
-                    FeedbackSensor(inputs_[1], config_.turnouts()[1].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[1].movementTimeout(), config_.turnouts()[1].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 3), outputs_[2], config_.turnouts()[2].orientation(),
-                    FeedbackSensor(inputs_[2], config_.turnouts()[2].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[2].movementTimeout(), config_.turnouts()[2].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 4), outputs_[3], config_.turnouts()[3].orientation(),
-                    FeedbackSensor(inputs_[3], config_.turnouts()[3].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[3].movementTimeout(), config_.turnouts()[3].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 5), outputs_[4], config_.turnouts()[4].orientation(),
-                    FeedbackSensor(inputs_[4], config_.turnouts()[4].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[4].movementTimeout(), config_.turnouts()[4].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 6), outputs_[5], config_.turnouts()[5].orientation(),
-                    FeedbackSensor(inputs_[5], config_.turnouts()[5].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[5].movementTimeout(), config_.turnouts()[5].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 7), outputs_[6], config_.turnouts()[6].orientation(),
-                    FeedbackSensor(inputs_[6], config_.turnouts()[6].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[6].movementTimeout(), config_.turnouts()[6].settleDuration()),
                     positionReporter_),
             Turnout(globalTurnoutId(config_, 8), outputs_[7], config_.turnouts()[7].orientation(),
-                    FeedbackSensor(inputs_[7], config_.turnouts()[7].orientation(), Duration(kFeedbackDebounceMs)),
-                    TurnoutMotion(kInitialPosition, config_.turnouts()[7].movementTimeout(), config_.turnouts()[7].settleDuration()),
                     positionReporter_)}};
 
     PeriodicPositionRepublisher republisher_{registry_, Duration(kPositionRepublishMs)};

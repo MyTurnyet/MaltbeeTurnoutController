@@ -7,7 +7,6 @@
 #include "domain/Turnout.h"
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutPosition.h"
-#include "domain/Instant.h"
 #include "ports/PositionBroadcaster.h"
 #include "ports/TurnoutCommandSink.h"
 
@@ -19,6 +18,14 @@ public:
     TurnoutRegistry(int nodeId, std::array<Turnout, TurnoutsPerNode> turnouts)
         : nodeId_(nodeId), turnouts_(std::move(turnouts))
     {
+    }
+
+    void begin()
+    {
+        for (auto& turnout : turnouts_)
+        {
+            turnout.begin();
+        }
     }
 
     void command(TurnoutId id, TurnoutPosition position) override
@@ -40,20 +47,15 @@ public:
         pending_[channel - 1] = position;
     }
 
-    void tick(Instant now)
+    void tick()
     {
         for (int i = 0; i < TurnoutsPerNode; ++i)
         {
             if (pending_[i].has_value())
             {
-                turnouts_[i].moveTo(*pending_[i], now);
+                turnouts_[i].moveTo(*pending_[i]);
                 pending_[i].reset();
             }
-        }
-
-        for (auto& turnout : turnouts_)
-        {
-            turnout.tick(now);
         }
     }
 

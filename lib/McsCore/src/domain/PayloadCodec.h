@@ -4,7 +4,6 @@
 #include <string>
 
 #include "domain/TurnoutPosition.h"
-#include "domain/TurnoutState.h"
 
 class PayloadCodec
 {
@@ -27,22 +26,5 @@ public:
         }
 
         return std::nullopt;
-    }
-
-    static std::string encode(TurnoutState state)
-    {
-        switch (state)
-        {
-        case TurnoutState::Closed:
-            return "CLOSED";
-        case TurnoutState::Thrown:
-            return "THROWN";
-        case TurnoutState::Moving:
-            return "INCONSISTENT";
-        case TurnoutState::Unknown:
-            return "UNKNOWN";
-        }
-
-        return "UNKNOWN";
     }
 };

@@ -50,28 +50,37 @@ public:
 
 private:
     static constexpr const char* kNamespace = "mcs-cfg";
-    static constexpr const char* kRecordKey = "config";
+    // Saving to a new key preserves the version 1 record for older firmware.
+    static constexpr const char* kRecordKey = "config-v2";
+    static constexpr const char* kV1RecordKey = "config";
 
     static std::optional<NodeConfig> loadOpenedNamespace(nvs_handle_t handle)
     {
         std::size_t length = 0;
-        const auto status = nvs_get_blob(handle, kRecordKey, nullptr, &length);
-        if (keyIsMissing(handle, status, kRecordKey))
+        const char* key = kRecordKey;
+        auto status = nvs_get_blob(handle, key, nullptr, &length);
+        const bool useVersion1 = keyIsMissing(handle, status, key);
+        if (useVersion1)
         {
-            // Legacy data remains available until the first successful save of a record.
-            return loadLegacy(handle);
+            key = kV1RecordKey;
+            status = nvs_get_blob(handle, key, nullptr, &length);
+            if (keyIsMissing(handle, status, key))
+            {
+                return loadLegacy(handle);
+            }
         }
-        if (status != ESP_OK || length < NodeConfigRecord::kMinEncodedBytes
-            || length > NodeConfigRecord::kMaxEncodedBytes)
+        const auto minBytes = useVersion1 ? NodeConfigRecord::kMinV1EncodedBytes : NodeConfigRecord::kMinEncodedBytes;
+        const auto maxBytes = useVersion1 ? NodeConfigRecord::kMaxV1EncodedBytes : NodeConfigRecord::kMaxEncodedBytes;
+        if (status != ESP_OK || length < minBytes || length > maxBytes)
         {
             return std::nullopt;
         }
         NodeConfigRecord::Bytes bytes(length);
-        if (nvs_get_blob(handle, kRecordKey, bytes.data(), &length) != ESP_OK || length != bytes.size())
+        if (nvs_get_blob(handle, key, bytes.data(), &length) != ESP_OK || length != bytes.size())
         {
             return std::nullopt;
         }
-        return NodeConfigRecord::decode(bytes);
+        return useVersion1 ? NodeConfigRecord::decodeV1(bytes) : NodeConfigRecord::decode(bytes);
     }
 
     static bool keyIsMissing(nvs_handle_t handle, esp_err_t status, const char* key)
@@ -169,23 +178,17 @@ private:
     {
         const TurnoutConfig& fallback = config.turnouts()[index];
         int32_t outputPin = fallback.outputPin();
-        int32_t feedbackPin = fallback.feedbackPin();
         int32_t address = config.locoNetAddresses()[index];
         uint8_t inverted = fallback.orientation().isInverted() ? 1 : 0;
-        uint32_t settle = fallback.settleDuration().milliseconds();
-        uint32_t timeout = fallback.movementTimeout().milliseconds();
         const std::string prefix = "t" + std::to_string(index);
         if (!readLegacyValue(handle, (prefix + "op").c_str(), outputPin, nvs_get_i32)
-            || !readLegacyValue(handle, (prefix + "fp").c_str(), feedbackPin, nvs_get_i32)
             || !readLegacyValue(handle, (prefix + "ad").c_str(), address, nvs_get_i32)
-            || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8)
-            || !readLegacyValue(handle, (prefix + "se").c_str(), settle, nvs_get_u32)
-            || !readLegacyValue(handle, (prefix + "mt").c_str(), timeout, nvs_get_u32))
+            || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8))
         {
             return false;
         }
-        config = config.withTurnout(index, TurnoutConfig(fallback.id(), outputPin, feedbackPin,
-            inverted == 1 ? Orientation::inverted() : Orientation::normal(), Duration(settle), Duration(timeout)))
+        config = config.withTurnout(index, TurnoutConfig(fallback.id(), outputPin,
+            inverted == 1 ? Orientation::inverted() : Orientation::normal()))
             .withLocoNetAddress(index, address);
         return true;
     }

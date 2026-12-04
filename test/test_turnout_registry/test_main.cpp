@@ -1,232 +1,115 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
+
 #include <array>
-#include <utility>
 
 #include "domain/TurnoutRegistry.h"
-#include "domain/Turnout.h"
-#include "domain/TurnoutId.h"
-#include "domain/TurnoutPosition.h"
-#include "domain/TurnoutState.h"
-#include "domain/Orientation.h"
-#include "domain/FeedbackSensor.h"
-#include "domain/TurnoutMotion.h"
-#include "domain/Duration.h"
-#include "domain/Instant.h"
-#include "domain/Level.h"
-#include "ports/TurnoutCommandSink.h"
-#include "ports/DigitalOutput.h"
-#include "ports/DigitalInput.h"
-#include "ports/PositionReporter.h"
 #include "support/FakeDigitalOutput.h"
-#include "support/FakeDigitalInput.h"
 #include "support/FakePositionReporter.h"
 
 namespace
 {
-Turnout makeTurnout(int id, DigitalOutput& output, DigitalInput& input, PositionReporter& reporter)
-{
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
-    return Turnout(TurnoutId(id), output, orientation, std::move(sensor), std::move(motion), reporter);
-}
-}
-
-TEST_CASE("A buffered command is applied to the right turnout on tick, by channel arithmetic")
+struct Turnouts
 {
     std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
     FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-
-    registry.command(TurnoutId(103), TurnoutPosition::thrown());
-    registry.tick(Instant(0));
-
-    REQUIRE(outputs[2].level() == Level::High);
-    REQUIRE(outputs[3].level() == Level::Low);
+    TurnoutRegistry registry{1, {
+        Turnout(TurnoutId(101), outputs[0], Orientation::normal(), reporter),
+        Turnout(TurnoutId(102), outputs[1], Orientation::normal(), reporter),
+        Turnout(TurnoutId(103), outputs[2], Orientation::normal(), reporter),
+        Turnout(TurnoutId(104), outputs[3], Orientation::normal(), reporter),
+        Turnout(TurnoutId(105), outputs[4], Orientation::normal(), reporter),
+        Turnout(TurnoutId(106), outputs[5], Orientation::normal(), reporter),
+        Turnout(TurnoutId(107), outputs[6], Orientation::normal(), reporter),
+        Turnout(TurnoutId(108), outputs[7], Orientation::normal(), reporter)
+    }};
+};
 }
 
-TEST_CASE("A command for a different node's id is dropped")
+TEST_CASE_METHOD(Turnouts, "begin initializes each turnout output")
 {
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-
-    registry.command(TurnoutId(201), TurnoutPosition::thrown());
-    registry.tick(Instant(0));
-
-    REQUIRE(outputs[0].level() == Level::Low);
-}
-
-TEST_CASE("A command with an out-of-range channel is dropped")
-{
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-
-    registry.command(TurnoutId(109), TurnoutPosition::thrown());
-    registry.tick(Instant(0));
+    registry.begin();
 
     for (const auto& output : outputs)
     {
+        REQUIRE(output.writeCallCount() == 1);
         REQUIRE(output.level() == Level::Low);
     }
 }
 
-TEST_CASE("A newer command overwrites a still-pending slot before tick (retargeting)")
+TEST_CASE_METHOD(Turnouts, "A buffered command is applied to the right turnout on tick")
 {
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
+    registry.command(TurnoutId(103), TurnoutPosition::thrown());
+    REQUIRE(outputs[2].writeCallCount() == 0);
+    registry.tick();
 
+    REQUIRE(outputs[2].level() == Level::High);
+    REQUIRE(outputs[3].writeCallCount() == 0);
+    REQUIRE(reporter.reports().size() == 1);
+    REQUIRE(reporter.reports()[0].id == TurnoutId(103));
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::thrown());
+}
+
+TEST_CASE_METHOD(Turnouts, "A command for a different node's id is dropped")
+{
+    registry.command(TurnoutId(201), TurnoutPosition::thrown());
+    registry.tick();
+
+    REQUIRE(outputs[0].writeCallCount() == 0);
+}
+
+TEST_CASE_METHOD(Turnouts, "A command with an out-of-range channel is dropped")
+{
+    registry.command(TurnoutId(109), TurnoutPosition::thrown());
+    registry.tick();
+
+    for (const auto& output : outputs)
+    {
+        REQUIRE(output.writeCallCount() == 0);
+    }
+}
+
+TEST_CASE_METHOD(Turnouts, "A newer command overwrites a still-pending slot before tick")
+{
     registry.command(TurnoutId(104), TurnoutPosition::thrown());
     registry.command(TurnoutId(104), TurnoutPosition::closed());
-    registry.tick(Instant(0));
+    registry.tick();
 
     REQUIRE(outputs[3].level() == Level::Low);
+    REQUIRE(outputs[3].writeCallCount() == 1);
+    REQUIRE(reporter.reports().empty());
 }
 
-TEST_CASE("tick() with no pending commands still fans out and reports every turnout's initial state")
+TEST_CASE_METHOD(Turnouts, "TurnoutRegistry satisfies TurnoutCommandSink through a base-class reference")
 {
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-
-    registry.tick(Instant(0));
-
-    REQUIRE(reporter.reports().size() == 8);
-    REQUIRE(reporter.reports()[0].id == TurnoutId(101));
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Closed);
-    REQUIRE(reporter.reports()[7].id == TurnoutId(108));
-    REQUIRE(reporter.reports()[7].state == TurnoutState::Closed);
-}
-
-TEST_CASE("TurnoutRegistry satisfies TurnoutCommandSink through a base-class reference")
-{
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
     TurnoutCommandSink& sink = registry;
-
     sink.command(TurnoutId(105), TurnoutPosition::thrown());
-    registry.tick(Instant(0));
+    registry.tick();
 
     REQUIRE(outputs[4].level() == Level::High);
 }
 
-TEST_CASE("reportAll reports every turnout's current state, in id order")
+TEST_CASE_METHOD(Turnouts, "reportAll reports every turnout's initial Closed position in id order")
 {
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-
     registry.reportAll();
 
     REQUIRE(reporter.reports().size() == 8);
-    REQUIRE(reporter.reports()[0].id == TurnoutId(101));
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Closed);
-    REQUIRE(reporter.reports()[7].id == TurnoutId(108));
-    REQUIRE(reporter.reports()[7].state == TurnoutState::Closed);
+    for (int channel = 1; channel <= 8; ++channel)
+    {
+        REQUIRE(reporter.reports()[channel - 1].id == TurnoutId(100 + channel));
+        REQUIRE(reporter.reports()[channel - 1].position == TurnoutPosition::closed());
+    }
 }
 
-TEST_CASE("reportAll republishes every turnout even when nothing has changed since the last report")
+TEST_CASE_METHOD(Turnouts, "reportAll republishes the last applied command among the current positions")
 {
-    std::array<FakeDigitalOutput, 8> outputs;
-    std::array<FakeDigitalInput, 8> inputs;
-    FakePositionReporter reporter;
-    std::array<Turnout, 8> turnouts{
-        makeTurnout(101, outputs[0], inputs[0], reporter),
-        makeTurnout(102, outputs[1], inputs[1], reporter),
-        makeTurnout(103, outputs[2], inputs[2], reporter),
-        makeTurnout(104, outputs[3], inputs[3], reporter),
-        makeTurnout(105, outputs[4], inputs[4], reporter),
-        makeTurnout(106, outputs[5], inputs[5], reporter),
-        makeTurnout(107, outputs[6], inputs[6], reporter),
-        makeTurnout(108, outputs[7], inputs[7], reporter)
-    };
-    TurnoutRegistry registry(1, std::move(turnouts));
-    registry.tick(Instant(0));
+    registry.command(TurnoutId(102), TurnoutPosition::thrown());
+    registry.tick();
 
     registry.reportAll();
 
-    REQUIRE(reporter.reports().size() == 16);
-    REQUIRE(reporter.reports()[8].id == TurnoutId(101));
-    REQUIRE(reporter.reports()[15].id == TurnoutId(108));
+    REQUIRE(reporter.reports().size() == 9);
+    REQUIRE(reporter.reports()[1].position == TurnoutPosition::closed());
+    REQUIRE(reporter.reports()[2].id == TurnoutId(102));
+    REQUIRE(reporter.reports()[2].position == TurnoutPosition::thrown());
 }

@@ -6,7 +6,6 @@
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutConfig.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 
 TEST_CASE("ParsedCommand::setId carries the node id")
 {
@@ -36,7 +35,7 @@ TEST_CASE("ParsedCommand::setBroker carries host and port")
 
 TEST_CASE("ParsedCommand::setTurnout carries the index and config")
 {
-    TurnoutConfig config(TurnoutId(1), 13, 36, Orientation::normal(), Duration(50), Duration(200));
+    TurnoutConfig config(TurnoutId(1), 13, Orientation::normal());
 
     ParsedCommand command = ParsedCommand::setTurnout(0, config);
 

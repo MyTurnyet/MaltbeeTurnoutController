@@ -182,15 +182,17 @@ TEST_CASE("render defaults each channel's pin dropdown to its documented GPIO wh
     REQUIRE(extractSelect(html, "t8_pin").find("<option value='4' selected>4</option>") != std::string::npos);
 }
 
-TEST_CASE("render defaults each channel's feedback pin dropdown to its documented GPIO when unset")
+TEST_CASE("render omits contact feedback and movement timing fields for every turnout")
 {
-    WebFormSubmission values;
-    values.brokerPort = "1883";
+    std::string html = SetupFormRenderer::render(WebFormSubmission{});
 
-    std::string html = SetupFormRenderer::render(values);
-
-    REQUIRE(extractSelect(html, "t1_fb").find("<option value='36' selected>36</option>") != std::string::npos);
-    REQUIRE(extractSelect(html, "t8_fb").find("<option value='19' selected>19</option>") != std::string::npos);
+    for (int channel = 1; channel <= 8; ++channel)
+    {
+        const std::string field = "name='t" + std::to_string(channel) + "_";
+        CHECK(html.find(field + "fb'") == std::string::npos);
+        CHECK(html.find(field + "settle'") == std::string::npos);
+        CHECK(html.find(field + "timeout'") == std::string::npos);
+    }
 }
 
 TEST_CASE("render selects a saved pin over the documented default")
@@ -210,12 +212,10 @@ TEST_CASE("render retains an intentionally unwired pin in its dropdown")
 {
     WebFormSubmission values;
     values.turnouts[0].pin = "-1";
-    values.turnouts[0].feedbackPin = "-1";
 
     std::string html = SetupFormRenderer::render(values);
 
     REQUIRE(extractSelect(html, "t1_pin").find("<option value='-1' selected>") != std::string::npos);
-    REQUIRE(extractSelect(html, "t1_fb").find("<option value='-1' selected>") != std::string::npos);
 }
 
 TEST_CASE("render identifies an unavailable saved GPIO instead of selecting a different one")
@@ -239,21 +239,6 @@ TEST_CASE("render defaults orientation to normal when unset and reflects a saved
 
     REQUIRE(extractSelect(html, "t1_orientation").find("<option value='normal' selected>normal</option>") != std::string::npos);
     REQUIRE(extractSelect(html, "t2_orientation").find("<option value='inverted' selected>inverted</option>") != std::string::npos);
-}
-
-TEST_CASE("render defaults settle and timeout when unset and reflects saved values")
-{
-    WebFormSubmission values;
-    values.brokerPort = "1883";
-    values.turnouts[2].settleMs = "750";
-    values.turnouts[2].timeoutMs = "6000";
-
-    std::string html = SetupFormRenderer::render(values);
-
-    REQUIRE(html.find("name='t1_settle' type='number' value='500' min='0'") != std::string::npos);
-    REQUIRE(html.find("name='t1_timeout' type='number' value='4000' min='1'") != std::string::npos);
-    REQUIRE(html.find("name='t3_settle' type='number' value='750'") != std::string::npos);
-    REQUIRE(html.find("name='t3_timeout' type='number' value='6000'") != std::string::npos);
 }
 
 TEST_CASE("render includes a LocoNet address input for every channel")

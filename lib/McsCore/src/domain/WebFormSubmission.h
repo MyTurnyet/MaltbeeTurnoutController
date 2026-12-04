@@ -6,10 +6,7 @@
 struct WebFormTurnoutField
 {
     std::string pin;
-    std::string feedbackPin;
     std::string orientation;
-    std::string settleMs;
-    std::string timeoutMs;
     std::string locoNetAddress;
 };
 

@@ -1,15 +1,8 @@
 #pragma once
 
-#include <optional>
-#include <utility>
-
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutPosition.h"
-#include "domain/TurnoutState.h"
-#include "domain/TurnoutMotion.h"
-#include "domain/FeedbackSensor.h"
 #include "domain/Orientation.h"
-#include "domain/Instant.h"
 #include "ports/DigitalOutput.h"
 #include "ports/PositionReporter.h"
 
@@ -19,42 +12,32 @@ public:
     Turnout(TurnoutId id,
             DigitalOutput& output,
             Orientation orientation,
-            FeedbackSensor sensor,
-            TurnoutMotion motion,
             PositionReporter& reporter)
         : id_(id),
           output_(output),
           orientation_(orientation),
-          sensor_(std::move(sensor)),
-          motion_(std::move(motion)),
           reporter_(reporter)
     {
     }
 
-    void moveTo(TurnoutPosition position, Instant now)
+    void begin()
     {
-        output_.write(orientation_.toLevel(position));
-        motion_.commandTo(position, now);
+        output_.write(orientation_.toLevel(commandedPosition_));
     }
 
-    void tick(Instant now)
+    void moveTo(TurnoutPosition position)
     {
-        sensor_.sample(now);
-        motion_.update(sensor_.observed(), now);
-
-        TurnoutState current = motion_.state();
-        if (!lastReportedState_.has_value() || *lastReportedState_ != current)
+        output_.write(orientation_.toLevel(position));
+        if (position != commandedPosition_)
         {
-            reporter_.report(id_, current);
-            lastReportedState_ = current;
+            commandedPosition_ = position;
+            reportCurrent();
         }
     }
 
     void reportCurrent()
     {
-        TurnoutState current = motion_.state();
-        reporter_.report(id_, current);
-        lastReportedState_ = current;
+        reporter_.report(id_, commandedPosition_);
     }
 
     TurnoutId id() const
@@ -66,8 +49,6 @@ private:
     TurnoutId id_;
     DigitalOutput& output_;
     Orientation orientation_;
-    FeedbackSensor sensor_;
-    TurnoutMotion motion_;
     PositionReporter& reporter_;
-    std::optional<TurnoutState> lastReportedState_;
+    TurnoutPosition commandedPosition_ = TurnoutPosition::closed();
 };

@@ -18,12 +18,12 @@ std::array<int, 8> addresses(int channel, int address)
 }
 }
 
-TEST_CASE("a turnout's state is published on its position topic, not retained")
+TEST_CASE("a turnout's Thrown position is published on its position topic, not retained")
 {
     FakeMqttTransport transport;
     Loco2MqttPositionReporter reporter(transport, kNodeId, addresses(2, 41));
 
-    reporter.report(TurnoutId(kNodeId * 100 + 2), TurnoutState::Thrown);
+    reporter.report(TurnoutId(kNodeId * 100 + 2), TurnoutPosition::thrown());
 
     REQUIRE(transport.published.size() == 1);
     REQUIRE(transport.published[0].topic == "mcs/turnout/41/position");
@@ -31,19 +31,16 @@ TEST_CASE("a turnout's state is published on its position topic, not retained")
     REQUIRE_FALSE(transport.published[0].retained);
 }
 
-TEST_CASE("closed, moving and unknown states use their own payloads")
+TEST_CASE("a turnout commanded Closed publishes CLOSED")
 {
     FakeMqttTransport transport;
     Loco2MqttPositionReporter reporter(transport, kNodeId, addresses(1, 5));
     const TurnoutId id(kNodeId * 100 + 1);
 
-    reporter.report(id, TurnoutState::Closed);
-    reporter.report(id, TurnoutState::Moving);
-    reporter.report(id, TurnoutState::Unknown);
+    reporter.report(id, TurnoutPosition::closed());
 
+    REQUIRE(transport.published.size() == 1);
     REQUIRE(transport.published[0].payload == "CLOSED");
-    REQUIRE(transport.published[1].payload == "INCONSISTENT");
-    REQUIRE(transport.published[2].payload == "UNKNOWN");
 }
 
 TEST_CASE("a turnout with no LocoNet address publishes nothing")
@@ -51,7 +48,7 @@ TEST_CASE("a turnout with no LocoNet address publishes nothing")
     FakeMqttTransport transport;
     Loco2MqttPositionReporter reporter(transport, kNodeId, addresses(1, 5));
 
-    reporter.report(TurnoutId(kNodeId * 100 + 2), TurnoutState::Closed);
+    reporter.report(TurnoutId(kNodeId * 100 + 2), TurnoutPosition::closed());
 
     REQUIRE(transport.published.empty());
 }
@@ -61,7 +58,7 @@ TEST_CASE("an id belonging to another node publishes nothing")
     FakeMqttTransport transport;
     Loco2MqttPositionReporter reporter(transport, kNodeId, addresses(1, 5));
 
-    reporter.report(TurnoutId(4 * 100 + 1), TurnoutState::Closed);
+    reporter.report(TurnoutId(4 * 100 + 1), TurnoutPosition::closed());
 
     REQUIRE(transport.published.empty());
 }
@@ -71,8 +68,8 @@ TEST_CASE("a channel outside 1-8 publishes nothing")
     FakeMqttTransport transport;
     Loco2MqttPositionReporter reporter(transport, kNodeId, addresses(1, 5));
 
-    reporter.report(TurnoutId(kNodeId * 100 + 9), TurnoutState::Closed);
-    reporter.report(TurnoutId(kNodeId * 100), TurnoutState::Closed);
+    reporter.report(TurnoutId(kNodeId * 100 + 9), TurnoutPosition::closed());
+    reporter.report(TurnoutId(kNodeId * 100), TurnoutPosition::closed());
 
     REQUIRE(transport.published.empty());
 }

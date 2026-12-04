@@ -1,142 +1,89 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
-#include <utility>
 
 #include "domain/Turnout.h"
 #include "support/FakeDigitalOutput.h"
-#include "support/FakeDigitalInput.h"
 #include "support/FakePositionReporter.h"
 
 TEST_CASE("Turnout reports its id")
 {
     FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
     FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
+    Turnout turnout(TurnoutId(1), output, Orientation::normal(), reporter);
 
     REQUIRE(turnout.id() == TurnoutId(1));
 }
 
-TEST_CASE("The first tick reports the initial at-rest state")
+TEST_CASE("begin drives the initial Closed level according to orientation")
 {
-    FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
+    FakeDigitalOutput normalOutput;
+    FakeDigitalOutput invertedOutput;
     FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
+    Turnout normal(TurnoutId(1), normalOutput, Orientation::normal(), reporter);
+    Turnout inverted(TurnoutId(2), invertedOutput, Orientation::inverted(), reporter);
 
-    turnout.tick(Instant(0));
+    normal.begin();
+    inverted.begin();
 
-    REQUIRE(reporter.reports().size() == 1);
-    REQUIRE(reporter.reports()[0].id == TurnoutId(1));
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Closed);
+    REQUIRE(normalOutput.writeCallCount() == 1);
+    REQUIRE(normalOutput.level() == Level::Low);
+    REQUIRE(invertedOutput.writeCallCount() == 1);
+    REQUIRE(invertedOutput.level() == Level::High);
 }
 
-TEST_CASE("A second tick with no change does not report again")
+TEST_CASE("moveTo reports the commanded position immediately")
 {
     FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
     FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-    turnout.tick(Instant(0));
+    Turnout turnout(TurnoutId(1), output, Orientation::normal(), reporter);
 
-    turnout.tick(Instant(10));
-
-    REQUIRE(reporter.reports().size() == 1);
-}
-
-TEST_CASE("moveTo writes the mapped level to the output")
-{
-    FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
-    FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-
-    turnout.moveTo(TurnoutPosition::thrown(), Instant(0));
+    turnout.moveTo(TurnoutPosition::thrown());
 
     REQUIRE(output.level() == Level::High);
-}
-
-TEST_CASE("moveTo commands the motion, which the next tick reports as Moving")
-{
-    FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
-    FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-    turnout.moveTo(TurnoutPosition::thrown(), Instant(0));
-
-    turnout.tick(Instant(0));
-
     REQUIRE(reporter.reports().size() == 1);
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Moving);
+    REQUIRE(reporter.reports()[0].id == TurnoutId(1));
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::thrown());
 }
 
-TEST_CASE("Feedback confirming the commanded position eventually settles and reports the new state")
+TEST_CASE("An inverted turnout reports the same logical position it was commanded")
 {
     FakeDigitalOutput output;
-    FakeDigitalInput input;
-    input.enqueue(Level::High);
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
     FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-    turnout.moveTo(TurnoutPosition::thrown(), Instant(0));
+    Turnout turnout(TurnoutId(1), output, Orientation::inverted(), reporter);
+    turnout.begin();
 
-    turnout.tick(Instant(0));
-    turnout.tick(Instant(50));
-    turnout.tick(Instant(100));
+    turnout.moveTo(TurnoutPosition::thrown());
+    REQUIRE(output.level() == Level::Low);
+    turnout.moveTo(TurnoutPosition::closed());
+    REQUIRE(output.level() == Level::High);
 
     REQUIRE(reporter.reports().size() == 2);
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Moving);
-    REQUIRE(reporter.reports()[1].state == TurnoutState::Thrown);
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::thrown());
+    REQUIRE(reporter.reports()[1].position == TurnoutPosition::closed());
 }
 
-TEST_CASE("reportCurrent republishes the current state even when it already matches the last report")
+TEST_CASE("Repeating a command does not publish another position")
 {
     FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
     FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-    turnout.tick(Instant(0));
+    Turnout turnout(TurnoutId(1), output, Orientation::normal(), reporter);
+    turnout.moveTo(TurnoutPosition::thrown());
+
+    turnout.moveTo(TurnoutPosition::thrown());
+
+    REQUIRE(reporter.reports().size() == 1);
+}
+
+TEST_CASE("reportCurrent republishes the last commanded position")
+{
+    FakeDigitalOutput output;
+    FakePositionReporter reporter;
+    Turnout turnout(TurnoutId(1), output, Orientation::normal(), reporter);
+    turnout.moveTo(TurnoutPosition::thrown());
 
     turnout.reportCurrent();
 
     REQUIRE(reporter.reports().size() == 2);
     REQUIRE(reporter.reports()[1].id == TurnoutId(1));
-    REQUIRE(reporter.reports()[1].state == TurnoutState::Closed);
-}
-
-TEST_CASE("reportCurrent before any tick means the next tick does not duplicate the report")
-{
-    FakeDigitalOutput output;
-    FakeDigitalInput input;
-    Orientation orientation = Orientation::normal();
-    FeedbackSensor sensor(input, orientation, Duration(50));
-    TurnoutMotion motion(TurnoutPosition::closed(), Duration(200), Duration(50));
-    FakePositionReporter reporter;
-    Turnout turnout(TurnoutId(1), output, orientation, std::move(sensor), std::move(motion), reporter);
-
-    turnout.reportCurrent();
-    turnout.tick(Instant(0));
-
-    REQUIRE(reporter.reports().size() == 1);
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Closed);
+    REQUIRE(reporter.reports()[1].position == TurnoutPosition::thrown());
 }

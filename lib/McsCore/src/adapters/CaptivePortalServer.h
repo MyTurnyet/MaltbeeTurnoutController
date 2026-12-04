@@ -75,10 +75,7 @@ private:
         {
             std::string prefix = "t" + std::to_string(i + 1) + "_";
             form.turnouts[i].pin = webServer_.arg((prefix + "pin").c_str()).c_str();
-            form.turnouts[i].feedbackPin = webServer_.arg((prefix + "fb").c_str()).c_str();
             form.turnouts[i].orientation = webServer_.arg((prefix + "orientation").c_str()).c_str();
-            form.turnouts[i].settleMs = webServer_.arg((prefix + "settle").c_str()).c_str();
-            form.turnouts[i].timeoutMs = webServer_.arg((prefix + "timeout").c_str()).c_str();
             form.turnouts[i].locoNetAddress = webServer_.arg((prefix + "addr").c_str()).c_str();
         }
 

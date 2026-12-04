@@ -194,25 +194,15 @@ private:
     {
         int index = channelNumber - 1;
         std::string defaultPin = std::to_string(kDefaultPin[index]);
-        std::string defaultFeedbackPin = std::to_string(kDefaultFeedbackPin[index]);
         std::string selectedPin = field.pin.empty() ? defaultPin : field.pin;
-        std::string selectedFeedbackPin = field.feedbackPin.empty() ? defaultFeedbackPin : field.feedbackPin;
-        std::string settleValue = field.settleMs.empty() ? "500" : field.settleMs;
-        std::string timeoutValue = field.timeoutMs.empty() ? "4000" : field.timeoutMs;
         std::string prefix = "t" + std::to_string(channelNumber) + "_";
 
         std::string html;
         html += "<fieldset><legend>Turnout " + std::to_string(channelNumber) + "</legend>";
         html += "<label>Pin</label><select name='" + prefix + "pin'>"
             + renderPinOptions(TurnoutPins::kOutput, selectedPin) + "</select>";
-        html += "<label>Feedback Pin</label><select name='" + prefix + "fb'>"
-            + renderPinOptions(TurnoutPins::kFeedback, selectedFeedbackPin) + "</select>";
         html += "<label>Orientation</label><select name='" + prefix + "orientation'>"
             + renderOrientationOptions(field.orientation) + "</select>";
-        html += "<label>Settle (ms)</label><input name='" + prefix + "settle' type='number' value='"
-            + escapeHtml(settleValue) + "' min='0'>";
-        html += "<label>Timeout (ms)</label><input name='" + prefix + "timeout' type='number' value='"
-            + escapeHtml(timeoutValue) + "' min='1'>";
         html += "<label>LocoNet Address</label><input name='" + prefix + "addr' type='number' min='0' max='2048' value='"
             + escapeHtml(field.locoNetAddress) + "'>";
         html += "</fieldset>";
@@ -220,7 +210,6 @@ private:
     }
 
     static inline const std::array<int, 8> kDefaultPin{13, 14, 27, 26, 25, 33, 32, 4};
-    static inline const std::array<int, 8> kDefaultFeedbackPin{36, 39, 34, 35, 16, 17, 18, 19};
 
     static inline const std::string kStyle =
         "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"

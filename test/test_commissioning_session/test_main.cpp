@@ -13,14 +13,13 @@
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutConfig.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 #include "support/FakeConfigStore.h"
 
 namespace
 {
-TurnoutConfig makeTurnoutConfig(int id, int outputPin, int feedbackPin)
+TurnoutConfig makeTurnoutConfig(int id, int outputPin)
 {
-    return TurnoutConfig(TurnoutId(id), outputPin, feedbackPin, Orientation::normal(), Duration(50), Duration(200));
+    return TurnoutConfig(TurnoutId(id), outputPin, Orientation::normal());
 }
 }
 
@@ -96,7 +95,7 @@ TEST_CASE("apply(SetTurnout) updates only the targeted turnout")
 {
     FakeConfigStore store;
     CommissioningSession session(store);
-    TurnoutConfig config = makeTurnoutConfig(1, 13, 36);
+    TurnoutConfig config = makeTurnoutConfig(1, 13);
 
     session.apply(ParsedCommand::setTurnout(0, config));
 
@@ -117,7 +116,7 @@ TEST_CASE("apply(Show) reports the draft config")
     REQUIRE(result.response.find("id: 3\n") != std::string::npos);
     REQUIRE(result.response.find("wifi: MySSID\n") != std::string::npos);
     REQUIRE(result.response.find("broker: host:1883\n") != std::string::npos);
-    REQUIRE(result.response.find("turnout 1: pin=-1 fb=-1 orientation=normal settle=50 timeout=4000\n") != std::string::npos);
+    REQUIRE(result.response.find("turnout 1: pin=-1 orientation=normal\n") != std::string::npos);
 }
 
 TEST_CASE("apply(Save) rejects an invalid draft and does not persist it")
@@ -137,7 +136,7 @@ TEST_CASE("apply(Save) persists a valid draft")
     FakeConfigStore store;
     CommissioningSession session(store);
     session.apply(ParsedCommand::setId(3));
-    session.apply(ParsedCommand::setTurnout(0, makeTurnoutConfig(1, 13, 36)));
+    session.apply(ParsedCommand::setTurnout(0, makeTurnoutConfig(1, 13)));
 
     CommissioningResult result = session.apply(ParsedCommand::save());
 
@@ -151,7 +150,7 @@ TEST_CASE("a serial save refuses to assign a reserved GPIO to a turnout")
     FakeConfigStore store;
     CommissioningSession session(store);
     session.apply(CommandLineParser::parse("id 3"));
-    session.apply(CommandLineParser::parse("turnout 1 pin 2 fb 36 orientation normal settle 50 timeout 200"));
+    session.apply(CommandLineParser::parse("turnout 1 pin 2 orientation normal"));
 
     CommissioningResult result = session.apply(CommandLineParser::parse("save"));
 
@@ -198,7 +197,7 @@ TEST_CASE("apply(SetTurnout) keeps the turnout's LocoNet address")
     CommissioningSession session(store);
     session.apply(ParsedCommand::setLocoNetAddress(0, 41));
 
-    session.apply(ParsedCommand::setTurnout(0, makeTurnoutConfig(1, 13, 36)));
+    session.apply(ParsedCommand::setTurnout(0, makeTurnoutConfig(1, 13)));
 
     REQUIRE(session.draft().locoNetAddresses()[0] == 41);
 }

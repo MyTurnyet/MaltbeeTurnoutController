@@ -10,7 +10,6 @@
 #include "domain/TurnoutConfig.h"
 #include "domain/TurnoutId.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 #include "support/FakeConfigStore.h"
 
 namespace
@@ -18,17 +17,15 @@ namespace
 NodeConfig seededConfig()
 {
     Orientation orientation = Orientation::normal();
-    Duration settle(50);
-    Duration timeout(200);
     std::array<TurnoutConfig, 8> turnouts{
-        TurnoutConfig(TurnoutId(1), 13, 36, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(2), 14, 39, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(3), 27, 34, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(4), 26, 35, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(5), 25, 16, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(6), 33, 17, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(7), 32, 18, orientation, settle, timeout),
-        TurnoutConfig(TurnoutId(8), 4, 19, orientation, settle, timeout)};
+        TurnoutConfig(TurnoutId(1), 13, orientation),
+        TurnoutConfig(TurnoutId(2), 14, orientation),
+        TurnoutConfig(TurnoutId(3), 27, orientation),
+        TurnoutConfig(TurnoutId(4), 26, orientation),
+        TurnoutConfig(TurnoutId(5), 25, orientation),
+        TurnoutConfig(TurnoutId(6), 33, orientation),
+        TurnoutConfig(TurnoutId(7), 32, orientation),
+        TurnoutConfig(TurnoutId(8), 4, orientation)};
     return NodeConfig(NodeId(5), WifiCredentials("Layout Room", "saved password"),
         BrokerAddress("192.168.1.50", 1883), turnouts);
 }
@@ -46,10 +43,7 @@ WebFormSubmission fullyValidSubmission()
     for (size_t i = 0; i < form.turnouts.size(); ++i)
     {
         form.turnouts[i].pin = std::to_string(seed.turnouts()[i].outputPin());
-        form.turnouts[i].feedbackPin = std::to_string(seed.turnouts()[i].feedbackPin());
         form.turnouts[i].orientation = "normal";
-        form.turnouts[i].settleMs = "300";
-        form.turnouts[i].timeoutMs = "4000";
     }
 
     return form;
@@ -62,7 +56,9 @@ TEST_CASE("WebFormCommissioningAdapter applies a fully valid submission and rebo
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
 
-    std::string response = adapter.submit(fullyValidSubmission());
+    WebFormSubmission form = fullyValidSubmission();
+    form.turnouts[7].orientation = "inverted";
+    std::string response = adapter.submit(form);
 
     REQUIRE(response == "REBOOTING");
     REQUIRE(store.saved().has_value());
@@ -73,6 +69,7 @@ TEST_CASE("WebFormCommissioningAdapter applies a fully valid submission and rebo
     REQUIRE(store.saved()->broker().port() == 1883);
     REQUIRE(store.saved()->turnouts()[0].outputPin() == 13);
     REQUIRE(store.saved()->turnouts()[7].outputPin() == 4);
+    REQUIRE(store.saved()->turnouts()[7].orientation().isInverted());
     REQUIRE(adapter.rebootRequested());
 }
 
@@ -100,17 +97,13 @@ TEST_CASE("WebFormCommissioningAdapter leaves turnout slots with an empty pin un
     form.brokerHost = "10.0.0.1";
     form.brokerPort = "1883";
     form.turnouts[0].pin = "-1";
-    form.turnouts[0].feedbackPin = "36";
     form.turnouts[0].orientation = "normal";
-    form.turnouts[0].settleMs = "300";
-    form.turnouts[0].timeoutMs = "4000";
 
     std::string response = adapter.submit(form);
 
     REQUIRE(response == "REBOOTING");
     REQUIRE(store.saved().has_value());
     REQUIRE(store.saved()->turnouts()[0].outputPin() == -1);
-    REQUIRE(store.saved()->turnouts()[0].feedbackPin() == 36);
     REQUIRE(store.saved()->turnouts()[1].outputPin() == 14);
     REQUIRE(store.saved()->turnouts()[7].outputPin() == 4);
 }
@@ -160,10 +153,7 @@ TEST_CASE("WebFormCommissioningAdapter currentValues reflects an empty factory-d
     REQUIRE(values.brokerHost == "");
     REQUIRE(values.brokerPort == "1883");
     REQUIRE(values.turnouts[0].pin == "");
-    REQUIRE(values.turnouts[0].feedbackPin == "");
     REQUIRE(values.turnouts[0].orientation == "");
-    REQUIRE(values.turnouts[0].settleMs == "");
-    REQUIRE(values.turnouts[0].timeoutMs == "");
     REQUIRE(values.turnouts[7].pin == "");
 }
 
@@ -183,19 +173,15 @@ TEST_CASE("WebFormCommissioningAdapter currentValues reflects a previously saved
     REQUIRE(values.brokerHost == "192.168.1.50");
     REQUIRE(values.brokerPort == "1883");
     REQUIRE(values.turnouts[0].pin == "13");
-    REQUIRE(values.turnouts[0].feedbackPin == "36");
     REQUIRE(values.turnouts[0].orientation == "normal");
-    REQUIRE(values.turnouts[0].settleMs == "50");
-    REQUIRE(values.turnouts[0].timeoutMs == "200");
     REQUIRE(values.turnouts[7].pin == "4");
-    REQUIRE(values.turnouts[7].feedbackPin == "19");
 }
 
 TEST_CASE("WebFormCommissioningAdapter currentValues reflects a saved inverted orientation")
 {
     FakeConfigStore store;
     store.save(seededConfig().withTurnout(0,
-        TurnoutConfig(TurnoutId(1), 13, 36, Orientation::inverted(), Duration(50), Duration(200))));
+        TurnoutConfig(TurnoutId(1), 13, Orientation::inverted())));
 
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
@@ -215,7 +201,7 @@ TEST_CASE("WebFormCommissioningAdapter applies each turnout's LocoNet address")
     form.turnouts[0].locoNetAddress = "41";
     form.turnouts[7].locoNetAddress = "48";
 
-    adapter.submit(form);
+    REQUIRE(adapter.submit(form) == "REBOOTING");
 
     REQUIRE(store.saved()->locoNetAddresses()[0] == 41);
     REQUIRE(store.saved()->locoNetAddresses()[7] == 48);
@@ -231,7 +217,7 @@ TEST_CASE("WebFormCommissioningAdapter clears a LocoNet address when its field i
     WebFormSubmission form = fullyValidSubmission();
     form.turnouts[0].locoNetAddress = "";
 
-    adapter.submit(form);
+    REQUIRE(adapter.submit(form) == "REBOOTING");
 
     REQUIRE(store.saved()->locoNetAddresses()[0] == 0);
 }
@@ -412,13 +398,13 @@ TEST_CASE("a web submission with a reserved GPIO retains the previous draft")
     REQUIRE(store.saved()->wifi().password() == "saved password");
 }
 
-TEST_CASE("a web submission refuses invalid turnout timing")
+TEST_CASE("a web submission refuses an unknown turnout orientation")
 {
     FakeConfigStore store;
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
     WebFormSubmission form = fullyValidSubmission();
-    form.turnouts[0].settleMs = "-1";
+    form.turnouts[0].orientation = "sideways";
 
     REQUIRE(adapter.submit(form).rfind("ERROR", 0) == 0);
     REQUIRE_FALSE(store.saved().has_value());
@@ -429,14 +415,12 @@ TEST_CASE("web form values keep deliberately unwired GPIOs in a saved configurat
 {
     FakeConfigStore store;
     store.save(NodeConfig::factoryDefault().withId(NodeId(5)).withTurnout(0,
-        TurnoutConfig(TurnoutId(1), -1, 36, Orientation::normal(), Duration(50), Duration(200))));
+        TurnoutConfig(TurnoutId(1), -1, Orientation::normal())));
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
 
     WebFormSubmission values = adapter.currentValues();
 
     REQUIRE(values.turnouts[0].pin == "-1");
-    REQUIRE(values.turnouts[0].feedbackPin == "36");
     REQUIRE(values.turnouts[1].pin == "-1");
-    REQUIRE(values.turnouts[1].feedbackPin == "-1");
 }

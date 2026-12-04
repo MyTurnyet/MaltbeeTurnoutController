@@ -9,26 +9,25 @@
 #include "domain/TurnoutConfig.h"
 #include "domain/TurnoutId.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 
 namespace
 {
-TurnoutConfig makeTurnoutConfig(int id, int outputPin, int feedbackPin)
+TurnoutConfig makeTurnoutConfig(int id, int outputPin)
 {
-    return TurnoutConfig(TurnoutId(id), outputPin, feedbackPin, Orientation::normal(), Duration(50), Duration(200));
+    return TurnoutConfig(TurnoutId(id), outputPin, Orientation::normal());
 }
 
 std::array<TurnoutConfig, 8> validTurnouts()
 {
     return {
-        makeTurnoutConfig(1, 13, 36),
-        makeTurnoutConfig(2, 14, 39),
-        makeTurnoutConfig(3, 27, 34),
-        makeTurnoutConfig(4, 26, 35),
-        makeTurnoutConfig(5, 25, 16),
-        makeTurnoutConfig(6, 33, 17),
-        makeTurnoutConfig(7, 32, 18),
-        makeTurnoutConfig(8, 4, 19)
+        makeTurnoutConfig(1, 13),
+        makeTurnoutConfig(2, 14),
+        makeTurnoutConfig(3, 27),
+        makeTurnoutConfig(4, 26),
+        makeTurnoutConfig(5, 25),
+        makeTurnoutConfig(6, 33),
+        makeTurnoutConfig(7, 32),
+        makeTurnoutConfig(8, 4)
     };
 }
 }
@@ -40,8 +39,8 @@ TEST_CASE("NodeConfig reports the fields it was constructed with")
     REQUIRE(config.id() == NodeId(3));
     REQUIRE(config.wifi() == WifiCredentials("ssid", "pw"));
     REQUIRE(config.broker() == BrokerAddress("host", 1883));
-    REQUIRE(config.turnouts()[0] == makeTurnoutConfig(1, 13, 36));
-    REQUIRE(config.turnouts()[7] == makeTurnoutConfig(8, 4, 19));
+    REQUIRE(config.turnouts()[0] == makeTurnoutConfig(1, 13));
+    REQUIRE(config.turnouts()[7] == makeTurnoutConfig(8, 4));
 }
 
 TEST_CASE("withId returns a new config with only the id changed")
@@ -81,14 +80,14 @@ TEST_CASE("withBroker returns a new config with only the broker address changed"
 TEST_CASE("withTurnout replaces exactly the targeted index, others unchanged")
 {
     NodeConfig config(NodeId(3), WifiCredentials("ssid", "pw"), BrokerAddress("host", 1883), validTurnouts());
-    TurnoutConfig replacement = makeTurnoutConfig(2, 999, 998);
+    TurnoutConfig replacement = makeTurnoutConfig(2, 999);
 
     NodeConfig updated = config.withTurnout(1, replacement);
 
     REQUIRE(updated.turnouts()[1] == replacement);
-    REQUIRE(updated.turnouts()[0] == makeTurnoutConfig(1, 13, 36));
-    REQUIRE(updated.turnouts()[2] == makeTurnoutConfig(3, 27, 34));
-    REQUIRE(config.turnouts()[1] == makeTurnoutConfig(2, 14, 39));
+    REQUIRE(updated.turnouts()[0] == makeTurnoutConfig(1, 13));
+    REQUIRE(updated.turnouts()[2] == makeTurnoutConfig(3, 27));
+    REQUIRE(config.turnouts()[1] == makeTurnoutConfig(2, 14));
 }
 
 TEST_CASE("factoryDefault produces an unconfigured node with 8 sequential turnout ids")
@@ -122,7 +121,7 @@ TEST_CASE("validate rejects an out-of-range node id")
 TEST_CASE("validate rejects two turnouts claiming the same pin")
 {
     std::array<TurnoutConfig, 8> turnouts = validTurnouts();
-    turnouts[1] = makeTurnoutConfig(2, 13, 39);
+    turnouts[1] = makeTurnoutConfig(2, 13);
     NodeConfig config(NodeId(3), WifiCredentials("ssid", "pw"), BrokerAddress("host", 1883), turnouts);
 
     std::vector<ConfigError> errors = config.validate();
@@ -170,31 +169,23 @@ NodeConfig validConfig()
 }
 }
 
-TEST_CASE("validate rejects pins the board reserves or cannot use for that role")
+TEST_CASE("validate rejects reserved and input-only direction pins")
 {
-    for (int pin : {-2, 0, 1, 2, 3, 5, 6, 12, 15, 20, 21, 22, 23, 24, 28, 31, 40})
+    for (int pin : {-2, 0, 1, 2, 3, 5, 6, 12, 15, 20, 21, 22, 23, 24, 28, 31, 34, 35, 36, 39, 40})
     {
         CAPTURE(pin);
-        REQUIRE_FALSE(validConfig().withTurnout(0, makeTurnoutConfig(1, pin, 36)).validate().empty());
-        REQUIRE_FALSE(validConfig().withTurnout(0, makeTurnoutConfig(1, 13, pin)).validate().empty());
+        REQUIRE_FALSE(validConfig().withTurnout(0, makeTurnoutConfig(1, pin)).validate().empty());
     }
-
-    NodeConfig noPins = NodeConfig::factoryDefault().withId(NodeId(3));
-    REQUIRE_FALSE(noPins.withTurnout(0, makeTurnoutConfig(1, 34, -1)).validate().empty());
-    REQUIRE(noPins.withTurnout(0, makeTurnoutConfig(1, -1, 34)).validate().empty());
 }
 
-TEST_CASE("validate rejects stored turnout durations outside the signed deadline range")
+TEST_CASE("GPIOs formerly used for feedback can be assigned as outputs when output-capable")
 {
-    NodeConfig config = validConfig();
-    REQUIRE_FALSE(config.withTurnout(0, TurnoutConfig(TurnoutId(1), 13, 36,
-        Orientation::normal(), Duration(0x80000000u), Duration(200))).validate().empty());
-    REQUIRE_FALSE(config.withTurnout(0, TurnoutConfig(TurnoutId(1), 13, 36,
-        Orientation::normal(), Duration(0), Duration(0xffffffffu))).validate().empty());
-    REQUIRE_FALSE(config.withTurnout(0, TurnoutConfig(TurnoutId(1), 13, 36,
-        Orientation::normal(), Duration(0), Duration(0))).validate().empty());
-    REQUIRE(config.withTurnout(0, TurnoutConfig(TurnoutId(1), 13, 36,
-        Orientation::normal(), Duration(0), Duration(0x7fffffffu))).validate().empty());
+    const auto config = NodeConfig::factoryDefault().withId(NodeId(3));
+    for (int pin : {16, 17, 18, 19})
+    {
+        CAPTURE(pin);
+        REQUIRE(config.withTurnout(0, makeTurnoutConfig(1, pin)).validate().empty());
+    }
 }
 
 TEST_CASE("LocoNet addresses default to unconfigured (0) for every turnout")
@@ -226,7 +217,7 @@ TEST_CASE("the other with-methods keep the LocoNet addresses")
     REQUIRE(config.withId(NodeId(4)).locoNetAddresses()[0] == 7);
     REQUIRE(config.withWifi(WifiCredentials("a", "b")).locoNetAddresses()[0] == 7);
     REQUIRE(config.withBroker(BrokerAddress("h", 1)).locoNetAddresses()[0] == 7);
-    REQUIRE(config.withTurnout(1, makeTurnoutConfig(2, 110, 210)).locoNetAddresses()[0] == 7);
+    REQUIRE(config.withTurnout(1, makeTurnoutConfig(2, 110)).locoNetAddresses()[0] == 7);
 }
 
 TEST_CASE("configs differing only in a LocoNet address are not equal")
