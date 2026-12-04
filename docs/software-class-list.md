@@ -451,8 +451,8 @@ it reads as a "bridges enabled" lamp.
 `TurnoutRegistry` restores or stages directions and writes each wired output
 before enabling shared `STBY`. Wireless setup, incomplete commissioning, and
 incomplete direction recovery keep the bridges disabled. Incomplete MQTT
-recovery input belongs to one connection generation. The older shared-library
-pin leaves MQTT-driven recovery disabled until the companion release is pinned.
+recovery input belongs to one connection generation, exposed by the
+`mcs-net` v0.4.0 pin.
 
 `StatusLedArbiter` preserves collision and identify priority. It displays
 whole identify groups and flashes only after an applied direction change.

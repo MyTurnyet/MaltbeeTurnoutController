@@ -25,11 +25,11 @@ Effort points are relative estimates. **1** is a small documentation or configur
 | MTC-11 | Stop turnout reports after a duplicate node ID is detected | 4/3/5 | 78 | 2 | — | Done | Command gate, recovery tests and ESP32 integration |
 | MTC-12 | Distinguish config read failures and expose older records for recovery | 4/3/4 | 74 | 3 | — | Done | Native NVS adapter suite and older-draft boot guard |
 | MTC-13 | Store mapping-bound, durable commanded directions | 5/4/4 | 90 | 5 | — | Done | Direction record, failure and interrupted-GPIO tests |
-| MTC-14 | Wire guarded startup and automatic recovery into the firmware | 5/4/4 | 90 | 5 | MTC-05, MTC-07, MTC-11, MTC-12, MTC-13 | Blocked | Implemented and built with the local companion; released dependency and bench verification pending |
+| MTC-14 | Wire guarded startup and automatic recovery into the firmware | 5/4/4 | 90 | 5 | MTC-05, MTC-07, MTC-11, MTC-12, MTC-13 | In progress | mcs-net v0.4.0 pinned; bench verification pending |
 | MTC-15 | Verify upgrade, fault recovery, and rollback before field rollout | 5/4/5 | 94 | 5 | MTC-02, MTC-06, MTC-10, MTC-14, MTC-16 | Blocked | Operator instructions are ready; spare-board upgrade and rollback checks pending |
 | MTC-16 | Verify native test counts and failure propagation | 3/4/5 | 74 | 2 | — | Done | Catch2 suite counts and deliberate failure exit confirmed |
 | MTC-17 | Take small ID, clock, and documentation cleanups with related work | 2/2/4 | 48 | 2 | MTC-06 or MTC-07, depending on change | Done | Turnout ID helper, clock cleanup and operator docs |
-| MTC-18 | Revisit shared MQTT connection behavior | 4/2/2 | 60 | TBD | Evidence from MTC-01 or MTC-06 | In progress | Companion connection-generation change prepared on a separate branch |
+| MTC-18 | Revisit shared MQTT connection behavior | 4/2/2 | 60 | TBD | Evidence from MTC-01 or MTC-06 | In progress | Connection generation in mcs-net v0.4.0; further timing changes depend on bench evidence |
 | MTC-19 | Revisit an explicit setup exit or idle timeout | 2/1/2 | 34 | TBD | MTC-05 and MTC-15, plus operator need | Deferred | Revisit after guarded recovery is exercised |
 
 Use `Ready`, `Queued`, `In progress`, `Waiting for evidence`, `Blocked`, `Done`, or `Deferred`. Mark an item `Done` when its acceptance checks are met and the table links to the evidence. The known scope totals **47 effort points**, excluding the trace-dependent fix and deferred work. Re-estimate MTC-04 after locating the failed step.
@@ -39,7 +39,7 @@ Use `Ready`, `Queued`, `In progress`, `Waiting for evidence`, `Blocked`, `Done`,
 - The starting baseline was `71e9411`, PlatformIO Core 6.1.19, Apple Clang 21.0.0 for native tests, and Xtensa GCC 8.4.0 for `esp32dev`. The pinned baseline built with Espressif 32 7.0.1 and PubSubClient 2.8.0. Its native run counted 296 cases in 46 suites. The revision of the spare board is part of the pending physical trace.
 - The owner confirmed local recovery in both wireless setup and USB. Wireless setup keeps the bridges disabled while staging addressless channels. Normal startup can enable after the complete set is durably saved. The [setup guide](../first-time-setup.md#recovering-saved-directions) includes restart and rollback instructions.
 - Review led to two additional checks. Queued MQTT messages and partial directions are discarded when the connection changes. A failed direction write is diagnosed even when the previous outputs can safely stay in place.
-- The `mcs-net` companion starts at `3507629` and adds the MQTT connection generation. The ESP32 integration built with a local checkout of that companion. The repository still pins v0.3.0, so its clean build deliberately cannot accept MQTT directions during guarded recovery. Release the companion and update the pin before a guarded field deployment.
+- The `mcs-net` v0.4.0 pin includes MQTT connection generation from `cc45e50`. The firmware uses it to discard incomplete recovery data after reconnect. The spare-board rollout checks still apply.
 - A deliberately failing isolated Catch2 suite returned a failing PlatformIO exit code. Individual Catch2 summaries provide the verified counts while the custom runner still reports a zero aggregate.
 - Outstanding bench evidence includes the failed throw, actual BOOT timing during Wi-Fi and broker outages, motor enable ordering, NVS timing and interruption, and upgrade and rollback on the spare board.
 
