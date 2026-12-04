@@ -31,26 +31,6 @@ public:
         return !(*this == other);
     }
 
-    bool operator<(const Instant& other) const
-    {
-        return milliseconds_ < other.milliseconds_;
-    }
-
-    bool operator<=(const Instant& other) const
-    {
-        return milliseconds_ <= other.milliseconds_;
-    }
-
-    bool operator>(const Instant& other) const
-    {
-        return milliseconds_ > other.milliseconds_;
-    }
-
-    bool operator>=(const Instant& other) const
-    {
-        return milliseconds_ >= other.milliseconds_;
-    }
-
 private:
     uint32_t milliseconds_;
 };

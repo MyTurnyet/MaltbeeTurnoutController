@@ -2,11 +2,11 @@
 
 > Source of truth: [ESP32 Turnout Controller — Software Class List](https://docs.google.com/document/d/1jbSANH3e8IK4dgGmmz0WCU5wKDMwLRFA2LSdcXLwdoc/edit) (Google Doc). Pulled into the repo on 2026-08-15, re-synced same day to pick up the Node Configuration/Commissioning and Wireless Commissioning sections (superseding an earlier revision at doc id `1pA2lRrbFkzAZD5v-xEVw-N_5N47QN5GiCVkWwlXZWMM`). Re-sync this file if the doc changes again.
 
-> **Repo copy updated 2026-10-28 for the Loco2MQTT integration.** The Google Doc above has not been updated; where this file and the Doc disagree about MQTT, presence or the classes named below, this file reflects the code.
+> The repository copy describes the current Loco2MQTT integration and direction-only turnout control. The linked Google Doc predates these changes.
 
 ## Loco2MQTT integration and shared libraries (2026-10-28)
 
-The board no longer talks to JMRI's MQTT topics directly. It listens for the states **Loco2MQTT** publishes and reports its own positions, using code shared with the MaltbeeController project through two public PlatformIO libraries pinned by tag in `platformio.ini`:
+The board no longer talks to JMRI's MQTT topics directly. It listens for the states **Loco2MQTT** publishes and reports its last commanded directions, using code shared with the MaltbeeController project through two public PlatformIO libraries pinned by tag in `platformio.ini`:
 
 - [`mcs-core`](https://github.com/MyTurnyet/mcs-core) — the `Clock` port (`unsigned long nowMilliseconds()`).
 - [`mcs-net`](https://github.com/MyTurnyet/mcs-net) — `MqttTransport`/`MdnsResolver` ports, `BrokerAddressResolver`, the `MqttLink`/`WiFiLink`/`EspMdnsResolver` adapters, the Loco2MQTT `/state` listener (`BasicLoco2MqttStateSource<N>`), presence (`NodePresenceTopics`, `NodePresenceAnnouncer`, `NodeIdentityGuard`) and test fakes (`testing/FakeClock.h`, `FakeMqttTransport.h`, `FakeMdnsResolver.h`).
@@ -14,13 +14,13 @@ The board no longer talks to JMRI's MQTT topics directly. It listens for the sta
 | Concern | Now | Replaced |
 |---|---|---|
 | Commands in | `Loco2MqttCommandSource` listens on `loconet/turnout/<LocoNet address>/state` (payload `CLOSED`/`THROWN`) and calls `TurnoutCommandSink` through a `GatedCommandSink` | `MqttCommandSource` on `track/turnout/<id>` |
-| Positions out | `Loco2MqttPositionReporter` publishes `mcs/turnout/<LocoNet address>/position` (`CLOSED`/`THROWN`/`INCONSISTENT`/`UNKNOWN`), never retained; `PeriodicPositionRepublisher` re-sends all positions on connect and every 30 s | `MqttPositionReporter` (retained, `track/turnout/<id>`) |
+| Positions out | `Loco2MqttPositionReporter` publishes `mcs/turnout/<LocoNet address>/position` (`CLOSED`/`THROWN`), never retained; `PeriodicPositionRepublisher` re-sends all positions on connect and every 30 s | `MqttPositionReporter` (retained, `track/turnout/<id>`) |
 | Presence | `NodePresenceAnnouncer` publishes `online` and the board's MAC suffix on `mcs/turnout/<node id>/status` and `/mac`, never retained, on connect and every 30 s; the client id is `maltbee-turnout-<last 4 of MAC>` | retained `node/<id>/status` plus a 500 ms boot-time check |
 | ID clash | `NodeIdentityGuard` latches when a different MAC appears on this node's `/mac` topic; `NodeIdentityGate` then closes the `GatedCommandSink` and `ControllerNode::blocked()` drives the fast blink. Detection is continuous, so a clash can appear up to ~30 s after boot | `NodeIdCollisionGuard`, `NodePresenceReporter`, `MqttNodePresenceReporter` |
 | Broker address | `BrokerAddressResolver` tries mDNS `loco2mqtt.local` first (at most once per 60 s) and falls back to the configured broker host | configured host only |
 | LocoNet addresses | `NodeConfig::locoNetAddresses()` (0 = unconfigured, otherwise 1–2048, no duplicates); set with the serial command `address <n> <locoNetAddress>` or the setup page's per-channel LocoNet Address field | — |
 
-Loco2MQTT re-publishes every known state about every 30 s. A repeated state is harmless: `TurnoutMotion::commandTo()` does nothing when the turnout is already at rest in the requested position.
+Loco2MQTT re-publishes every known state about every 30 s. Duplicate commands reassert the output level without generating an extra change report. The controller republishes commanded directions on reconnect and periodically.
 
 Commissioning and the turnout domain were deliberately **not** shared with MaltbeeController (different config shapes, commands and storage); revisit if the two converge.
 
@@ -70,22 +70,14 @@ beyond arithmetic on their own values.
 |---|---|---|
 | `TurnoutId` | small integer | Type safety — can't be passed where a pin number belongs |
 | `TurnoutPosition` | Closed \| Thrown | Two-valued, has `opposite()`. The *commanded* concept |
-| `TurnoutState` | Closed \| Thrown \| Moving \| Unknown | Four-valued. The *reported* concept — maps onto JMRI's turnout states |
 | `Instant` | milliseconds since boot | Wraps the raw counter so `Clock` has a real return type |
 | `Duration` | milliseconds | `Instant - Instant = Duration`. Comparable |
 | `Level` | High \| Low | Electrical, not logical — deliberately distinct from `TurnoutPosition` |
-| `Orientation` | Normal \| Inverted | Translates between `Level` and `TurnoutPosition`, both directions |
-| `TurnoutConfig` | id, output pin, feedback pin, orientation, settle duration, movement timeout | One turnout's whole configuration |
+| `Orientation` | Normal \| Inverted | Maps a commanded `TurnoutPosition` to an output `Level` |
+| `TurnoutConfig` | id, output pin, orientation | One turnout's whole configuration |
 
-**Why `Position` and `State` are separate types:** you can *command* Closed or
-Thrown, but a turnout can *report* Moving or Unknown. Collapsing them into one
-enum would force every command site to handle states it can't possibly mean.
-
-**Why `Orientation` is a type rather than a bool:** it owns the translation in
-both directions (`toLevel(TurnoutPosition)`, `toPosition(Level)`), so
-inversion exists in exactly one place and is symmetric by construction. A
-bare bool `inverted` flag tends to get re-tested at every site that touches a
-pin.
+`Orientation` keeps the logical direction independent of the electrical
+level so an inverted installation still reports the commanded direction.
 
 ---
 
@@ -98,19 +90,17 @@ Pure virtual interfaces the domain calls outward through.
 | `Clock` | `unsigned long nowMilliseconds()` (from `mcs-core`) | `ArduinoClock` (millis; also offers `Instant now()`) | `FakeClock` (`mcs-net`) — advances only when told |
 | `DigitalOutput` | `void write(Level)` | `EspDigitalOutput` | `RecordingOutput` — remembers writes |
 | `DigitalInput` | `Level read()` | `EspDigitalInput` | `ScriptedInput` — returns a queued sequence |
-| `PositionReporter` | `void report(TurnoutId, TurnoutState)` | `Loco2MqttPositionReporter` | `FakePositionReporter` |
+| `PositionReporter` | `void report(TurnoutId, TurnoutPosition)` | `Loco2MqttPositionReporter` | `FakePositionReporter` |
 | `ConfigStore` | `load()` / `save()` | `NvsConfigStore` | `InMemoryConfigStore` |
 
 **Deliberately dumb ports.** `DigitalOutput` knows about voltage levels, not
-turnouts. A port that knew about turnouts would drag domain logic into the
-untestable layer. `ManualClock` is what makes TDD viable here — a
-three-second settle test runs in microseconds because time only moves when
-the test moves it.
+turnouts. `FakeClock` makes timer tests deterministic by advancing only when
+the test tells it to.
 
 **Note:** this table does not include `PwmOutput` — the currently-scaffolded
 `lib/McsCore/src/ports/PwmOutput.h` predates this design and isn't part of it.
 Tortoise stall motors are driven via simple direction-level `DigitalOutput`,
-not PWM speed control. See [Reconciling the scaffolded code with this design](#reconciling-the-scaffolded-code-with-this-design) below.
+not PWM speed control.
 
 ## Ports — Driving Side
 
@@ -125,76 +115,25 @@ fascia buttons later — arrives through this single door.
 
 ## Domain Classes
 
-### `Debouncer`
-
-Raw contact reads are noisy. Holds a candidate level and the `Instant` it
-first appeared; reports a stable level only after it has persisted.
-`void sample(Level, Instant)`, `Level stable() const`. Pure logic, no
-dependencies — likely the first class written; it forces `ManualClock` into
-existence.
-
-### `FeedbackSensor`
-
-Composes a `DigitalInput`, a `Debouncer`, and an `Orientation`. Turns
-electrical reality into a turnout concept. `void sample(Instant)`,
-`optional<TurnoutPosition> observed() const`. Returns an optional because no
-stable value exists until the debouncer has collected enough samples — this
-carries the not-yet-known startup case without a dedicated state. One-sensor
-feedback can only distinguish two positions; a jammed machine reads as one of
-them (addressed by a future v2.0 two-sensor variant behind the same
-interface).
-
 ### `Deadline`
 
-A one-shot timer. `void arm(Instant, Duration)` / `void disarm()`,
-`bool expired(Instant) const`. Used twice — settle delay and movement
-timeout — hence extracted rather than duplicated inline.
-
-### `TurnoutMotion`
-
-The state machine owns the transitions between `AtRest`, `Moving`,
-`Settling`, `Reacquiring` and `Faulted`.
-
-| Trigger | From | To |
-|---|---|---|
-| Command requests motion | any | Moving (arm movement timeout) |
-| Feedback matches target on the first approach | Moving | Settling (start the settle delay) |
-| Feedback matches target before the original movement timeout | Reacquiring | Settling (start a fresh settle delay) |
-| Settle deadline expires with matching feedback | Settling | AtRest |
-| Feedback goes missing or disagrees within the original movement timeout | Settling | Reacquiring |
-| Feedback goes missing or disagrees with no movement time remaining | Settling | Faulted |
-| Movement timeout expires before target feedback arrives | Moving or Reacquiring | Faulted |
-| Feedback contradicts while at rest | AtRest | Faulted |
-| Feedback matches last target | Faulted | Settling (self-heal) |
-
-`void commandTo(TurnoutPosition, Instant)`,
-`void update(optional<TurnoutPosition> observed, Instant)`,
-`TurnoutState state() const`. **Decided separate from `Turnout`** — with no
-ports of its own, the ~15 transition-table tests need zero test doubles.
-Merged into `Turnout`, each test would need four doubles wired up first.
-`state()` exposes `TurnoutState::Moving` during movement, settling, and
-reacquisition.
+A one-shot timer for status LED activity. `arm(Instant, Duration)` starts
+it, and `expired(Instant)` checks it using wrap-safe elapsed time.
 
 ### `Turnout`
 
-Composes config, output, sensor and motion. Thin by design — mostly
-delegation. `void moveTo(TurnoutPosition, Instant)` (writes the level, tells
-motion), `void tick(Instant)` (samples sensor, updates motion, reports on
-change), `TurnoutId id() const`. Holds a `PositionReporter&` and calls it
-only when state changes — never exposes state for external polling.
+Initializes the GPIO to the level for `Closed`. A new command writes the
+orientation-correct output level and reports that direction immediately.
+`reportCurrent()` republishes the last commanded direction. The controller
+receives no physical turnout feedback.
 
 ### `TurnoutRegistry`
 
 Owns all eight `Turnout` objects in a fixed-size array. Implements
-`TurnoutCommandSink`. `void command(TurnoutId, TurnoutPosition)` **buffers**
-the request rather than applying it immediately — `command()` runs in the
-MQTT client's callback context, and doing real work there (GPIO writes,
-arming deadlines) invites intermittent faults under network load.
-`void tick(Instant)` drains the buffer, then fans out. One optional slot per
-turnout; a newer command overwrites the slot, which *is* retargeting, so the
-semantics fall out for free. Unknown ids are dropped — ownership is
-arithmetic (`id / 100 == nodeId`, `channel id % 100`), a safety net since the
-node only subscribes to its own topics anyway.
+`TurnoutCommandSink`. `Loco2MqttCommandSource::poll()` queues incoming
+commands through `command(TurnoutId, TurnoutPosition)`. `tick()` applies
+the latest queued direction for each turnout. The registry drops commands
+for other nodes and channel numbers outside 1–8.
 
 ### `TopicScheme` (retired 2026-10-28)
 
@@ -204,8 +143,7 @@ topic conventions are testable on the host without a broker.
 
 ### `PayloadCodec`
 
-`CLOSED` / `THROWN` ↔ `TurnoutPosition`, and `TurnoutState` → outbound
-payload. Also pure. Inbound decoding now goes through mcs-net's `Loco2MqttPayloadCodec`; only the `TurnoutState` → payload encoding is still used here.
+Encodes the commanded `TurnoutPosition` as `CLOSED` or `THROWN`. Inbound decoding goes through mcs-net's `Loco2MqttPayloadCodec`.
 
 ---
 
@@ -216,18 +154,20 @@ domain.
 
 | Class | Wraps | Notes |
 |---|---|---|
-| `ArduinoClock` | millis | Handle the 49-day rollover, or document that reboots beat it |
+| `ArduinoClock` | millis | Elapsed time uses unsigned 32-bit subtraction across rollover |
 | `EspDigitalOutput` | digitalWrite | Sets pinMode in constructor |
-| `EspDigitalInput` | digitalRead | Constructor takes whether an internal pull-up is available — GPIO 36/39 have none |
-| `NvsConfigStore` | Preferences | Configuration only — position is deliberately not persisted (see below) |
+| `EspDigitalInput` | digitalRead | Reads the BOOT button |
+| `NvsConfigStore` | ESP-IDF NVS | Reads legacy configuration and writes a versioned direction-only record |
 | `WiFiLink` | WiFi association | Now in `mcs-net` |
 | `MqttLink` | broker connection | Now in `mcs-net`; sets a Last Will and Testament, resolves the broker via mDNS first |
 | `Loco2MqttCommandSource` | subscription | Drains mcs-net's `Loco2MqttStateSource8`, calls `TurnoutCommandSink` |
 | `Loco2MqttPositionReporter` | publish | Implements `PositionReporter`; not retained |
 
-**Why no position persistence:** feedback exists, and a remembered value is
-strictly worse than a measurement — it's a claim about the past that's wrong
-if anything moved while powered down. NVS holds configuration only.
+NVS stores configuration and the last durably accepted directions in separate
+records. The direction record belongs to a specific wiring and address mapping.
+Normal boot can restore a complete matching record. Recovery keeps bridges
+disabled until all wired outputs have known directions and a complete record
+has been committed. The controller publishes commanded directions.
 
 **Why positions are not retained:** Loco2MQTT's broker ignores the retain flag, so
 `PeriodicPositionRepublisher` re-sends every position on connect and every 30 s
@@ -271,18 +211,9 @@ not that a mocking library is needed.
 
 ## Key Resolved Decisions (context for the class list above)
 
-- **`TurnoutMotion` vs. `Turnout`:** kept separate — test friction, not line
-  count, decided it.
-- **State representation:** plain enum + switch, not the State pattern. Four
-  states map directly onto physical reality and that set won't grow; the
-  readability of one file beats extensibility that will never be used.
-- **Commands during movement:** retarget, re-arm the timeout, buffer at
-  `TurnoutRegistry`. Reversing a Tortoise mid-travel is mechanically
-  harmless, so nothing prevents it in software.
-- **What JMRI sees:** Moving publishes INCONSISTENT on entry; Settling
-  publishes nothing (internal distinction); Closed/Thrown publish
-  CLOSED/THROWN; Faulted/Unknown publish UNKNOWN. Published only on
-  transition, not per tick.
+- **Commands and reports:** The registry keeps the newest pending command per
+  turnout. The controller publishes the direction it commands and has no way
+  to detect a jam or verify the points reached that direction.
 - **Node identity:** one firmware image for every node; identity is a plain
   config field (1–16, chosen from a dropdown during wireless commissioning —
   see [Wireless Commissioning & Field Identification](#wireless-commissioning--field-identification)
@@ -298,45 +229,23 @@ not that a mocking library is needed.
 
 ---
 
-## Build Order
+## Firmware Verification
 
-Each step is test-first, everything before it already green:
-
-1. Value objects: `Instant`, `Duration`, `Level`, `TurnoutPosition`, `TurnoutState`
-2. `ManualClock` — forces `Clock` to exist
-3. `Debouncer` — smallest class with real behaviour
-4. `Deadline`
-5. `Orientation` — round-trip property: `toPosition(toLevel(p)) == p`
-6. `FeedbackSensor` — first class composing a port with domain logic
-7. `TurnoutMotion` — one test per transition-table row, including self-heal and retarget/re-arm
-8. `Turnout` — composition, report-if-changed
-9. `TurnoutRegistry` — buffering, drain-on-tick, ownership arithmetic
-10. `TopicScheme`, `PayloadCodec` — pure, can be done any time
-11. Everything above runs on the host — only now write adapters
-12. `ControllerNode` and `main.cpp`
-
-**Status vs. this Build Order:** steps 1–3 are done (see
-[Reconciling the scaffolded code with this design](#reconciling-the-scaffolded-code-with-this-design)).
-Step 1 shipped only the two value objects `Debouncer` actually needed
-(`Instant`, `Duration`, `Level`) — `TurnoutPosition`/`TurnoutState` are
-deferred to whichever of steps 5–9 first needs them, per this project's
-needs-driven building principle (`CLAUDE.md`). Steps 4 onward, plus the
-Node Configuration/Commissioning and Wireless Commissioning work below, are
-not yet started.
+Run `pio test -e native` for direction control, MQTT reporting,
+commissioning, and configuration compatibility. Run `pio run -e esp32dev`
+to compile the ESP32 boot path and hardware adapters.
 
 ## Still Open (not yet blocking class design)
 
 | # | Item |
 |---|---|
-| 10.1 | Confirm JMRI feedback mode is MONITORING, not ONESENSOR, empirically |
 | 10.2 | Does a confirming payload cause JMRI to fire listeners twice? |
-| 10.3 | Does JMRI accept UNKNOWN as an inbound payload? |
 | 10.4 | Send/receive MQTT topics: same, or split? |
 | 10.5 | Full serial commissioning command set beyond `id` — see [Node Configuration & Commissioning](#node-configuration--commissioning) below |
 | 10.6 | ~~`millis()` 49-day rollover handling in `ArduinoClock`~~ — **Resolved.** The rollover risk wasn't in `ArduinoClock` itself (`Instant`'s `+`/`-` already wrap correctly via plain unsigned arithmetic) but in `Deadline::expired()`, which compared `Instant`s directly (`now >= deadline_`) instead of via subtraction. Fixed with a signed-difference comparison, safe across a single wraparound for any deadline under ~24.8 days out (every duration this firmware arms is sub-minute). Covered by `test_deadline`'s two wraparound test cases. |
 
-10.1–10.5 are answerable via `mosquitto_sub` + the JMRI turnout table, with
-no hardware required, and don't change any class in the list above.
+The remaining MQTT questions can be checked with `mosquitto_sub` and the
+JMRI turnout table.
 
 ---
 
@@ -380,7 +289,7 @@ Same domain/adapter split as the rest of the system.
 
 | Class | Layer | Responsibility |
 |---|---|---|
-| `CommandLineParser` | Domain (pure) | Parses a raw text line (e.g. `"turnout 1 pin 13 fb 36 orientation normal"`) into a `ParsedCommand` value. No I/O — trivially host-tested with plain strings in, enum/struct out. |
+| `CommandLineParser` | Domain (pure) | Parses a raw text line (e.g. `"turnout 1 pin 13 orientation normal"`) into a `ParsedCommand` value. No I/O — trivially host-tested with plain strings in, enum/struct out. |
 | `CommissioningSession` | Domain | Holds a draft `NodeConfig`, applies a `ParsedCommand` to produce an updated draft, decides when to call `ConfigStore::save()`. Tested with a scripted list of commands and a `CapturingConfigStore` double — no serial hardware needed. |
 | `SerialCommissioningAdapter` | Adapter | Reads bytes off `UartPort`, buffers into lines, hands each line to the parser → session, writes responses back. Thin — just plumbing, per the "any if here is a smell" rule for adapters. |
 
@@ -391,10 +300,13 @@ Same domain/adapter split as the rest of the system.
 | `id <n>` | Set node id |
 | `wifi <ssid> <password>` | Set WiFi credentials |
 | `broker <host> <port>` | Set MQTT broker address |
-| `turnout <n> pin <gpio> fb <gpio> orientation <normal\|inverted> settle <ms> timeout <ms>` | Set one turnout's config |
+| `turnout <n> pin <gpio> orientation <normal\|inverted>` | Set one turnout's config |
 | `show` | Print the current draft config |
 | `save` | Persist the draft via `ConfigStore` |
 | `reboot` | Restart so the saved config takes effect |
+
+Older serial turnout commands are still accepted. Their feedback pin,
+settle, and timeout values are ignored.
 
 ### Why `reboot`, Not Live-Apply
 
@@ -477,10 +389,9 @@ board without needing to already know its id.
 
 | Class | Layer | Responsibility |
 |---|---|---|
-| `SetupModeTrigger` | Port | `bool requested()` — was BOOT just released after being held for at least the configured duration? |
-| `ButtonSetupModeTrigger` | Adapter | Polls the BOOT pin during normal runtime (`loop()`), firing when a hold of at least the configured duration is released |
-| `SetupModeRequestStore` | Port | `void requestOnNextBoot()` / `bool consumeRequest()` — persists "enter wireless setup" across the reboot the runtime hold-and-release triggers |
-| `NvsSetupModeRequestStore` | Adapter | Persists the pending-setup flag in NVS (`Preferences`), in a namespace separate from `NodeConfig` |
+| `BootButtonGestures` | Domain | Classifies short and long releases from one timestamped BOOT sample. A sampling gap invalidates the current press. |
+| `SetupModeRequestStore` | Port | Reports whether a request was saved and distinguishes consumed, absent, and unreadable setup intent. |
+| `NvsSetupModeRequestStore` | Adapter | Commits the request and verifies that it can be consumed once in a separate NVS namespace. |
 | `CaptivePortalServer` | Adapter | Runs the AP, DNS capture, and HTTP server; serves the setup page |
 | `WebFormCommissioningAdapter` | Adapter | Parses HTTP POST fields into the same `ParsedCommand` values used by `CommandLineParser`, hands them to `CommissioningSession` |
 | `DeviceIdentity` | Port | `MacAddress mac()` — read-only hardware identity, used only for setup-AP naming |
@@ -536,17 +447,17 @@ it reads as a "bridges enabled" lamp.
 |---|---|---|
 | `MotorDriverEnable` | Domain | `enable()` / `disable()` over a `DigitalOutput` — owns the intent "the TB6612 bridges are live". Writes nothing on construction, so the composition root states the opening level explicitly. Pure — no `Clock`, no hardware. |
 
-`src/main.cpp` calls `disable()` before `ControllerNode` constructs the eight
-turnout outputs. In `BootMode::Normal`, `node->begin()` sets each wired
-output to the level for `Closed` using its configured orientation. Only then
-does `src/main.cpp` call `enable()`. `WirelessSetup` and `NeedsCommissioning`
-keep the bridges disabled.
+`src/main.cpp` disables the bridges before constructing turnout outputs.
+`TurnoutRegistry` restores or stages directions and writes each wired output
+before enabling shared `STBY`. Wireless setup, incomplete commissioning, and
+incomplete direction recovery keep the bridges disabled. Incomplete MQTT
+recovery input belongs to one connection generation, exposed by the
+`mcs-net` v0.4.0 pin.
 
-`Loco2MqttCommandSource` exposes an edge-triggered `consumeReceived()` (read-and-
-clear), set only when a payload is successfully decoded and dispatched — not
-on malformed payloads or this node's own presence-topic traffic. See
-`docs/superpowers/specs/2026-08-18-mqtt-activity-led-design.md` for the full
-design.
+`StatusLedArbiter` preserves collision and identify priority. It displays
+whole identify groups and flashes only after an applied direction change.
+The serial command trace records receipt, gate decisions, GPIO writes and
+persistence failures.
 
 ### Duplicate Node ID Detection
 
@@ -577,19 +488,22 @@ since only the broker sees all nodes at once:
 
 ### Updated Per-Customer Workflow
 
-1. Power on with BOOT held → node enters setup mode, starts its own AP
-   named from its MAC.
+1. With the controller running, hold BOOT for about three seconds and release.
+   The controller saves the setup request and then starts its own AP after restart.
 2. Customer connects phone to that AP, captive portal opens automatically.
 3. Fill in WiFi, broker, node id (1–16 dropdown), turnout settings → submit.
-4. Node validates, saves, reboots, announces presence over MQTT (and
-   refuses to fully start if another node already claims that id).
+4. The node validates, saves, reboots, and announces presence over MQTT.
+   A detected duplicate ID blocks new commands and turnout position reports.
 5. To confirm identity later: short-press BOOT, count the LED blinks.
 
 No serial terminal, no typing commands, no programming knowledge required.
 
 ---
 
-## Reconciling the scaffolded code with this design
+## Historical scaffold notes
+
+This section records the initial design and build. The current firmware uses
+the direction-only behavior described above.
 
 The HAL-foundation scaffolding work (`docs/superpowers/plans/2026-08-13-hal-foundation-scaffold.md`)
 landed three ports before this design doc existed in the repo, and the

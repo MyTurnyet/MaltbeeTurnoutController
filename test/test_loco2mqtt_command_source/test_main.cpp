@@ -131,27 +131,20 @@ TEST_CASE("poll before listen does nothing")
     REQUIRE(sink.commands().empty());
 }
 
-TEST_CASE("consumeReceived reports a dispatched command once, then clears")
+TEST_CASE("Queued commands from a lost connection are discarded before a fresh command")
 {
     FakeMqttTransport transport;
     FakeTurnoutCommandSink sink;
     Loco2MqttCommandSource source(transport, sink, kNodeId, addresses(1, 5));
     source.listen();
     transport.deliver("loconet/turnout/5/state", "THROWN");
+    source.discardPending();
+    source.poll();
+    REQUIRE(sink.commands().empty());
+
+    transport.deliver("loconet/turnout/5/state", "CLOSED");
     source.poll();
 
-    REQUIRE(source.consumeReceived());
-    REQUIRE_FALSE(source.consumeReceived());
-}
-
-TEST_CASE("consumeReceived stays false when only garbage arrived")
-{
-    FakeMqttTransport transport;
-    FakeTurnoutCommandSink sink;
-    Loco2MqttCommandSource source(transport, sink, kNodeId, addresses(1, 5));
-    source.listen();
-    transport.deliver("loconet/turnout/5/state", "GARBAGE");
-    source.poll();
-
-    REQUIRE_FALSE(source.consumeReceived());
+    REQUIRE(sink.commands().size() == 1);
+    REQUIRE(sink.commands()[0].second == TurnoutPosition::closed());
 }

@@ -24,7 +24,7 @@ std::string extractSelect(const std::string& html, const std::string& selectName
 
 TEST_CASE("splitIpv4Octets splits a valid dotted quad")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1.13");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1.13");
 
     REQUIRE(octets[0] == "192");
     REQUIRE(octets[1] == "168");
@@ -34,28 +34,28 @@ TEST_CASE("splitIpv4Octets splits a valid dotted quad")
 
 TEST_CASE("splitIpv4Octets returns all-blank for an empty host")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank for a hostname")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("mqtt.local");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("mqtt.local");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank when an octet is out of range")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1.999");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1.999");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank for the wrong number of parts")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
@@ -143,6 +143,28 @@ TEST_CASE("render pre-fills the broker port")
     REQUIRE(html.find("name='broker_port' type='number' value='1883'") != std::string::npos);
 }
 
+TEST_CASE("setup links direction recovery and identifies an older config draft")
+{
+    const auto html = SetupFormRenderer::render(WebFormSubmission{}, true, true);
+
+    REQUIRE(html.find("href='/recovery'") != std::string::npos);
+    REQUIRE(html.find("Review this older configuration") != std::string::npos);
+}
+
+TEST_CASE("direction recovery uses its own POST actions and escapes displayed status")
+{
+    const auto html = SetupFormRenderer::renderDirectionRecovery("Waiting for <channel 4>", "Save & retry");
+
+    REQUIRE(html.find("Waiting for &lt;channel 4&gt;") != std::string::npos);
+    REQUIRE(html.find("Save &amp; retry") != std::string::npos);
+    REQUIRE(html.find("action='/recovery'") != std::string::npos);
+    REQUIRE(html.find("name='recovery_action' value='stage'") != std::string::npos);
+    REQUIRE(html.find("name='recovery_action' value='reset'") != std::string::npos);
+    REQUIRE(html.find("action='/submit'") == std::string::npos);
+    REQUIRE(html.find("bridges stay disabled during wireless setup") != std::string::npos);
+    REQUIRE(html.find("restart the board") != std::string::npos);
+}
+
 TEST_CASE("render includes a collapsed Advanced Turnout Wiring section")
 {
     WebFormSubmission values;
@@ -182,15 +204,17 @@ TEST_CASE("render defaults each channel's pin dropdown to its documented GPIO wh
     REQUIRE(extractSelect(html, "t8_pin").find("<option value='4' selected>4</option>") != std::string::npos);
 }
 
-TEST_CASE("render defaults each channel's feedback pin dropdown to its documented GPIO when unset")
+TEST_CASE("render omits contact feedback and movement timing fields for every turnout")
 {
-    WebFormSubmission values;
-    values.brokerPort = "1883";
+    std::string html = SetupFormRenderer::render(WebFormSubmission{});
 
-    std::string html = SetupFormRenderer::render(values);
-
-    REQUIRE(extractSelect(html, "t1_fb").find("<option value='36' selected>36</option>") != std::string::npos);
-    REQUIRE(extractSelect(html, "t8_fb").find("<option value='19' selected>19</option>") != std::string::npos);
+    for (int channel = 1; channel <= 8; ++channel)
+    {
+        const std::string field = "name='t" + std::to_string(channel) + "_";
+        CHECK(html.find(field + "fb'") == std::string::npos);
+        CHECK(html.find(field + "settle'") == std::string::npos);
+        CHECK(html.find(field + "timeout'") == std::string::npos);
+    }
 }
 
 TEST_CASE("render selects a saved pin over the documented default")
@@ -210,12 +234,10 @@ TEST_CASE("render retains an intentionally unwired pin in its dropdown")
 {
     WebFormSubmission values;
     values.turnouts[0].pin = "-1";
-    values.turnouts[0].feedbackPin = "-1";
 
     std::string html = SetupFormRenderer::render(values);
 
     REQUIRE(extractSelect(html, "t1_pin").find("<option value='-1' selected>") != std::string::npos);
-    REQUIRE(extractSelect(html, "t1_fb").find("<option value='-1' selected>") != std::string::npos);
 }
 
 TEST_CASE("render identifies an unavailable saved GPIO instead of selecting a different one")
@@ -239,21 +261,6 @@ TEST_CASE("render defaults orientation to normal when unset and reflects a saved
 
     REQUIRE(extractSelect(html, "t1_orientation").find("<option value='normal' selected>normal</option>") != std::string::npos);
     REQUIRE(extractSelect(html, "t2_orientation").find("<option value='inverted' selected>inverted</option>") != std::string::npos);
-}
-
-TEST_CASE("render defaults settle and timeout when unset and reflects saved values")
-{
-    WebFormSubmission values;
-    values.brokerPort = "1883";
-    values.turnouts[2].settleMs = "750";
-    values.turnouts[2].timeoutMs = "6000";
-
-    std::string html = SetupFormRenderer::render(values);
-
-    REQUIRE(html.find("name='t1_settle' type='number' value='500' min='0'") != std::string::npos);
-    REQUIRE(html.find("name='t1_timeout' type='number' value='4000' min='1'") != std::string::npos);
-    REQUIRE(html.find("name='t3_settle' type='number' value='750'") != std::string::npos);
-    REQUIRE(html.find("name='t3_timeout' type='number' value='6000'") != std::string::npos);
 }
 
 TEST_CASE("render includes a LocoNet address input for every channel")

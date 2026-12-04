@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "adapters/NodeConfigRecord.h"
+#include "domain/StoredConfiguration.h"
 #include "ports/ConfigStore.h"
 
 class NvsConfigStore : public ConfigStore
@@ -33,45 +34,104 @@ public:
 
     std::optional<NodeConfig> load() override
     {
+        const auto stored = inspect();
+        if (stored.state == ConfigurationState::Missing)
+        {
+            return NodeConfig::factoryDefault();
+        }
+        return stored.active;
+    }
+
+    StoredConfiguration inspect() const
+    {
         nvs_handle_t handle;
         const auto status = nvs_open(kNamespace, NVS_READONLY, &handle);
         if (status == ESP_ERR_NVS_NOT_FOUND)
         {
-            return NodeConfig::factoryDefault();
+            return {ConfigurationState::Missing, std::nullopt, std::nullopt};
         }
         if (status != ESP_OK)
         {
-            return std::nullopt;
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
         }
-        auto config = loadOpenedNamespace(handle);
+        auto config = inspectOpenedNamespace(handle);
         nvs_close(handle);
         return config;
     }
 
 private:
     static constexpr const char* kNamespace = "mcs-cfg";
-    static constexpr const char* kRecordKey = "config";
+    // Saving to a new key preserves the version 1 record for older firmware.
+    static constexpr const char* kRecordKey = "config-v2";
+    static constexpr const char* kV1RecordKey = "config";
 
-    static std::optional<NodeConfig> loadOpenedNamespace(nvs_handle_t handle)
+    static StoredConfiguration inspectOpenedNamespace(nvs_handle_t handle)
+    {
+        auto latest = readRecord(handle, kRecordKey, false);
+        if (latest.active)
+        {
+            return latest;
+        }
+
+        auto older = readRecord(handle, kV1RecordKey, true);
+        if (!older.active)
+        {
+            const auto legacy = loadLegacy(handle);
+            if (legacy && *legacy != NodeConfig::factoryDefault())
+            {
+                if (older.state == ConfigurationState::Missing)
+                {
+                    older = {ConfigurationState::Older, legacy, std::nullopt};
+                }
+                else
+                {
+                    older.olderDraft = legacy;
+                }
+            }
+            else if (!legacy && older.state == ConfigurationState::Missing)
+            {
+                older.state = ConfigurationState::ReadError;
+            }
+        }
+
+        if (latest.state == ConfigurationState::Missing)
+        {
+            return older;
+        }
+        latest.olderDraft = older.active ? older.active : older.olderDraft;
+        return latest;
+    }
+
+    static StoredConfiguration readRecord(nvs_handle_t handle, const char* key, bool version1)
     {
         std::size_t length = 0;
-        const auto status = nvs_get_blob(handle, kRecordKey, nullptr, &length);
-        if (keyIsMissing(handle, status, kRecordKey))
+        const auto status = nvs_get_blob(handle, key, nullptr, &length);
+        if (keyIsMissing(handle, status, key))
         {
-            // Legacy data remains available until the first successful save of a record.
-            return loadLegacy(handle);
+            return {ConfigurationState::Missing, std::nullopt, std::nullopt};
         }
-        if (status != ESP_OK || length < NodeConfigRecord::kMinEncodedBytes
-            || length > NodeConfigRecord::kMaxEncodedBytes)
+        if (status == ESP_ERR_NVS_NOT_FOUND || status == ESP_ERR_NVS_TYPE_MISMATCH)
         {
-            return std::nullopt;
+            return {ConfigurationState::Corrupt, std::nullopt, std::nullopt};
+        }
+        if (status != ESP_OK)
+        {
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
+        }
+        const auto minBytes = version1 ? NodeConfigRecord::kMinV1EncodedBytes : NodeConfigRecord::kMinEncodedBytes;
+        const auto maxBytes = version1 ? NodeConfigRecord::kMaxV1EncodedBytes : NodeConfigRecord::kMaxEncodedBytes;
+        if (length < minBytes || length > maxBytes)
+        {
+            return {ConfigurationState::Corrupt, std::nullopt, std::nullopt};
         }
         NodeConfigRecord::Bytes bytes(length);
-        if (nvs_get_blob(handle, kRecordKey, bytes.data(), &length) != ESP_OK || length != bytes.size())
+        if (nvs_get_blob(handle, key, bytes.data(), &length) != ESP_OK || length != bytes.size())
         {
-            return std::nullopt;
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
         }
-        return NodeConfigRecord::decode(bytes);
+        auto decoded = version1 ? NodeConfigRecord::decodeV1(bytes) : NodeConfigRecord::decode(bytes);
+        auto state = version1 ? ConfigurationState::Older : ConfigurationState::Current;
+        return {decoded ? state : ConfigurationState::Corrupt, std::move(decoded), std::nullopt};
     }
 
     static bool keyIsMissing(nvs_handle_t handle, esp_err_t status, const char* key)
@@ -169,23 +229,18 @@ private:
     {
         const TurnoutConfig& fallback = config.turnouts()[index];
         int32_t outputPin = fallback.outputPin();
-        int32_t feedbackPin = fallback.feedbackPin();
         int32_t address = config.locoNetAddresses()[index];
         uint8_t inverted = fallback.orientation().isInverted() ? 1 : 0;
-        uint32_t settle = fallback.settleDuration().milliseconds();
-        uint32_t timeout = fallback.movementTimeout().milliseconds();
         const std::string prefix = "t" + std::to_string(index);
         if (!readLegacyValue(handle, (prefix + "op").c_str(), outputPin, nvs_get_i32)
-            || !readLegacyValue(handle, (prefix + "fp").c_str(), feedbackPin, nvs_get_i32)
             || !readLegacyValue(handle, (prefix + "ad").c_str(), address, nvs_get_i32)
             || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8)
-            || !readLegacyValue(handle, (prefix + "se").c_str(), settle, nvs_get_u32)
-            || !readLegacyValue(handle, (prefix + "mt").c_str(), timeout, nvs_get_u32))
+            || inverted > 1)
         {
             return false;
         }
-        config = config.withTurnout(index, TurnoutConfig(fallback.id(), outputPin, feedbackPin,
-            inverted == 1 ? Orientation::inverted() : Orientation::normal(), Duration(settle), Duration(timeout)))
+        config = config.withTurnout(index, TurnoutConfig(fallback.id(), outputPin,
+            inverted == 1 ? Orientation::inverted() : Orientation::normal()))
             .withLocoNetAddress(index, address);
         return true;
     }

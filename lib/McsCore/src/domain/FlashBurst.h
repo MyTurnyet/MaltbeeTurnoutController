@@ -5,8 +5,7 @@
 
 // One-shot burst of flashCount on/off blinks, then stays dark forever -
 // unlike BlinkOutIdentifier, there is no pause-and-repeat. A fresh trigger
-// (an external Deadline re-arm, driven by the composition root) is what
-// restarts it, not levelAt() looping on its own.
+// restarts it by resetting the caller's elapsed time.
 class FlashBurst
 {
 public:
@@ -17,20 +16,26 @@ public:
 
     Level levelAt(Duration elapsed) const
     {
-        unsigned long cycleMs = onDuration_.milliseconds() + offDuration_.milliseconds();
-        unsigned long totalMs = cycleMs * static_cast<unsigned long>(flashCount_);
-        unsigned long t = elapsed.milliseconds();
-
-        if (t >= totalMs)
+        if (elapsed >= duration())
         {
             return Level::Low;
         }
 
-        unsigned long withinCycle = t % cycleMs;
+        const auto withinCycle = elapsed.milliseconds() % cycleMs();
         return withinCycle < onDuration_.milliseconds() ? Level::High : Level::Low;
     }
 
+    Duration duration() const
+    {
+        return Duration(cycleMs() * static_cast<uint32_t>(flashCount_));
+    }
+
 private:
+    uint32_t cycleMs() const
+    {
+        return onDuration_.milliseconds() + offDuration_.milliseconds();
+    }
+
     Duration onDuration_;
     Duration offDuration_;
     int flashCount_;

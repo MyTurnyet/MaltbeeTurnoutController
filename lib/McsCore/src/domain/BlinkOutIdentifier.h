@@ -14,22 +14,33 @@ public:
 
     Level levelAt(Duration elapsed) const
     {
-        unsigned long blinkPeriodMs = onDuration_.milliseconds() + offDuration_.milliseconds();
-        unsigned long blinkingPhaseMs = blinkPeriodMs * static_cast<unsigned long>(id_.value());
-        unsigned long cycleMs = blinkingPhaseMs + pauseDuration_.milliseconds();
+        const auto t = elapsed.milliseconds() % cycleDuration().milliseconds();
 
-        unsigned long t = elapsed.milliseconds() % cycleMs;
-
-        if (t >= blinkingPhaseMs)
+        if (t >= blinkingDurationMs())
         {
             return Level::Low;
         }
 
-        unsigned long withinBlink = t % blinkPeriodMs;
+        const auto withinBlink = t % blinkPeriodMs();
         return withinBlink < onDuration_.milliseconds() ? Level::High : Level::Low;
     }
 
+    Duration cycleDuration() const
+    {
+        return Duration(blinkingDurationMs() + pauseDuration_.milliseconds());
+    }
+
 private:
+    uint32_t blinkPeriodMs() const
+    {
+        return onDuration_.milliseconds() + offDuration_.milliseconds();
+    }
+
+    uint32_t blinkingDurationMs() const
+    {
+        return blinkPeriodMs() * static_cast<uint32_t>(id_.value());
+    }
+
     NodeId id_;
     Duration onDuration_;
     Duration offDuration_;

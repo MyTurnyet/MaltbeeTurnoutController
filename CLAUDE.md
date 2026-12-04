@@ -36,7 +36,7 @@ Hexagonal architecture, same discipline as the MaltbeeController project this wa
 - **Adapters** (`lib/McsCore/src/adapters/`) implement ports against real ESP32 hardware, guarded with `#ifdef ARDUINO` so they don't break the native build. Hand-written test doubles (`test/support/`) implement the same ports for native unit tests — no mocking framework.
 - **`src/main.cpp` is the composition root only** — it wires adapters/domain/application objects together, calls setup once, and calls non-blocking `update()`/`poll()` methods from `loop()`. No business logic lives here.
 - **No blocking calls** (`delay()`) in domain/application code — timing goes through the `Clock` port (shared, from `mcs-core`).
-- Classes are built **needs-driven**, following the Build Order in `docs/software-class-list.md` — value objects first, then the smallest pure-logic domain class (`Debouncer`), working up to adapters and the composition root last.
+- Classes are built **needs-driven**, starting with the smallest portable domain behavior and wiring the adapters and composition root last.
 
 ### Shared libraries (`mcs-core`, `mcs-net`)
 
@@ -49,10 +49,10 @@ Do not re-add these files under `lib/`. Change them in the library repo, tag a n
 
 ### Current source layout
 
-- `lib/McsCore/src/ports/` — port interfaces (`Clock`, `DigitalOutput`, `PwmOutput`; more added only as a real need arises)
-- `lib/McsCore/src/domain/` — value objects and pure domain classes (`Duration`, `Instant`, `Level`, `Debouncer`; more added only as a real need arises, following the Build Order in `docs/software-class-list.md`)
-- `lib/McsCore/src/application/`, `lib/McsCore/src/adapters/` — empty until real classes are needed
-- `test/support/` — hand-written fakes (`FakeClock`, `FakeDigitalOutput`, `FakePwmOutput`, ...)
+- `lib/McsCore/src/ports/` — hardware and transport contracts such as `DigitalOutput`, `DirectionStore`, and `PositionReporter`.
+- `lib/McsCore/src/domain/` — portable turnout, commissioning, direction recovery, and timing policies.
+- `lib/McsCore/src/adapters/` — ESP32 composition modules and adapters for GPIO, flash, wireless setup, USB, and MQTT.
+- `test/support/` — hand-written fakes, including `FakeDigitalOutput`, `FakeConfigStore`, and `FakeUartPort`.
 - `test/test_<name>/test_main.cpp` — Catch2 test binaries
 
 **Why `native`'s `build_flags` includes `-Ilib/McsCore/src`:** PlatformIO's dependency finder only adds a `lib/` folder to the include path when some already-compiled file references it directly. A test file that only includes `support/FakeX.h` (which in turn includes `ports/X.h`) never triggers that discovery, since the fake isn't itself a recognized library dependency — so `ports/X.h` wouldn't resolve without the explicit `-I`. Keep this flag when adding new ports.

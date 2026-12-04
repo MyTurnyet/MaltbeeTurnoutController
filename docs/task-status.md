@@ -4,6 +4,9 @@ Reference snapshot of implementation tasks against `docs/software-class-list.md`
 generated 2026-08-15. Regenerate/update this file when tasks are completed or
 the backlog changes — it's a point-in-time reference, not a live tracker.
 
+For current recovery, commissioning, and missed-throw work, see the
+[weighted implementation tracker](report/weighted-task-list.md).
+
 ## Completed
 
 | Task | Status | Notes |
@@ -91,9 +94,7 @@ blocked by is done.
 
 ## Known scaffolding debt
 
-- `ControllerNode`'s debounce/retry durations (`kFeedbackDebounceMs = 20`,
-  `kLinkRetryMs = 5000`) are private literals, not `NodeConfig` fields —
-  revisit only if a real need for per-node tuning shows up.
+- `ControllerNode` uses a fixed `kLinkRetryMs` of 5000.
 - A board in `BootMode::NeedsCommissioning` (invalid config, no
   wireless-setup hold detected) currently gives no visual signal — it
   silently runs only the serial
@@ -102,19 +103,3 @@ blocked by is done.
   identification/collision-error blinking) could reuse the same physical LED
   with a third pattern, but no task currently owns this. This was an
   explicit, approved scope boundary for plan #22, not an oversight.
-- **Uncommissioned turnout channels fail silently with no diagnostic.**
-  `NodeConfig::factoryDefault()`'s sentinel `pin=-1`/`fb=-1` passes
-  `validate()` (see the captive-portal fix above) but `EspDigitalOutput`/`EspDigitalInput`
-  constructed with pin `-1` just silently do nothing on a real GPIO — MQTT,
-  LED, and status reporting all work normally, so the board looks fully
-  functional while never actually driving any turnout. Found live on a
-  second node (2026-08-25/26) that was never commissioned past `id`/`wifi`/`broker`;
-  diagnosed via the bench-serial `show` command, not obvious from symptoms
-  alone. No task currently owns adding a boot-time or `show`-time warning
-  for channels still at the sentinel default.
-- **Default `movementTimeout` (200 ms) is far too short for a real Tortoise
-  throw (~3 s observed).** Every commissioned channel needs its `timeout`
-  explicitly set well above actual throw time (4000 ms worked in the field)
-  or it will fault to `Unknown` on every real move even when everything else
-  is wired correctly. Worth reconsidering `TurnoutConfig`'s default value,
-  or at minimum calling this out explicitly in the commissioning docs.

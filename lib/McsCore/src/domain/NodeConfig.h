@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
-#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,7 +13,6 @@
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutPins.h"
 #include "domain/Orientation.h"
-#include "domain/Duration.h"
 
 struct ConfigError
 {
@@ -51,18 +48,16 @@ public:
     static NodeConfig factoryDefault()
     {
         Orientation orientation = Orientation::normal();
-        Duration settle(50);
-        Duration timeout(4000);
 
         std::array<TurnoutConfig, 8> turnouts{
-            TurnoutConfig(TurnoutId(1), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(2), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(3), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(4), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(5), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(6), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(7), -1, -1, orientation, settle, timeout),
-            TurnoutConfig(TurnoutId(8), -1, -1, orientation, settle, timeout)
+            TurnoutConfig(TurnoutId(1), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(2), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(3), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(4), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(5), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(6), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(7), TurnoutPins::kUnwired, orientation),
+            TurnoutConfig(TurnoutId(8), TurnoutPins::kUnwired, orientation)
         };
 
         return NodeConfig(NodeId(0), WifiCredentials("", ""), BrokerAddress("", 1883), turnouts);
@@ -116,6 +111,32 @@ public:
         return locoNetAddresses_;
     }
 
+    std::array<int, 8> mqttTurnoutAddresses() const
+    {
+        auto active = locoNetAddresses_;
+        for (std::size_t channel = 0; channel < active.size(); ++channel)
+        {
+            if (!hasDirectionPin(channel) || active[channel] < kMinLocoNetAddress || active[channel] > kMaxLocoNetAddress)
+            {
+                active[channel] = 0;
+            }
+        }
+        return active;
+    }
+
+    std::string mqttTurnoutWarning(std::size_t channel) const
+    {
+        const bool addressed = locoNetAddresses_[channel] != 0;
+        const bool wired = hasDirectionPin(channel);
+        if (addressed == wired)
+        {
+            return {};
+        }
+        const auto label = "Turnout " + std::to_string(channel + 1);
+        return label + (addressed ? " has a LocoNet address but no direction GPIO"
+                                  : " is wired but has no LocoNet address") + "; MQTT is inactive.";
+    }
+
     NodeConfig withLocoNetAddress(int index, int address) const
     {
         std::array<int, 8> updated = locoNetAddresses_;
@@ -131,14 +152,15 @@ public:
         {
             errors.push_back(ConfigError{"Node id out of range (must be 1-16)"});
         }
+        if (!BrokerAddress::validPort(broker_.port()))
+        {
+            errors.push_back(ConfigError{"Broker port out of range (must be 1-65535)"});
+        }
 
         std::vector<int> seenPins;
         for (const auto& turnout : turnouts_)
         {
-            std::string label = "Turnout " + std::to_string(turnout.id().value());
-            appendPinErrors(turnout.outputPin(), TurnoutPins::kOutput, label + " output pin", seenPins, errors);
-            appendPinErrors(turnout.feedbackPin(), TurnoutPins::kFeedback, label + " feedback pin", seenPins, errors);
-            appendTimingErrors(turnout, label, errors);
+            appendPinErrors(turnout, seenPins, errors);
         }
 
         appendLocoNetAddressErrors(errors);
@@ -157,17 +179,25 @@ public:
     }
 
 private:
-    template <std::size_t N>
-    static void appendPinErrors(int pin, const std::array<int, N>& allowed, const std::string& label,
-        std::vector<int>& seenPins, std::vector<ConfigError>& errors)
+    bool hasDirectionPin(std::size_t channel) const
     {
+        const auto& allowed = TurnoutPins::kOutput;
+        return std::find(allowed.begin(), allowed.end(), turnouts_[channel].outputPin()) != allowed.end();
+    }
+
+    static void appendPinErrors(const TurnoutConfig& turnout, std::vector<int>& seenPins,
+        std::vector<ConfigError>& errors)
+    {
+        const int pin = turnout.outputPin();
+        const auto& allowed = TurnoutPins::kOutput;
         if (pin == TurnoutPins::kUnwired)
         {
             return;
         }
         if (std::find(allowed.begin(), allowed.end(), pin) == allowed.end())
         {
-            errors.push_back(ConfigError{label + " " + std::to_string(pin) + " is unavailable"});
+            errors.push_back(ConfigError{"Turnout " + std::to_string(turnout.id().value())
+                + " output pin " + std::to_string(pin) + " is unavailable"});
             return;
         }
         if (std::find(seenPins.begin(), seenPins.end(), pin) != seenPins.end())
@@ -175,22 +205,6 @@ private:
             errors.push_back(ConfigError{"Pin " + std::to_string(pin) + " used by more than one turnout"});
         }
         seenPins.push_back(pin);
-    }
-
-    static void appendTimingErrors(const TurnoutConfig& turnout, const std::string& label,
-        std::vector<ConfigError>& errors)
-    {
-        // Deadline compares wrapped milliseconds as a signed 32-bit difference.
-        constexpr uint32_t maxDuration = std::numeric_limits<int32_t>::max();
-        if (turnout.settleDuration().milliseconds() > maxDuration)
-        {
-            errors.push_back(ConfigError{label + " settle delay exceeds " + std::to_string(maxDuration) + " ms"});
-        }
-        const uint32_t timeout = turnout.movementTimeout().milliseconds();
-        if (timeout == 0 || timeout > maxDuration)
-        {
-            errors.push_back(ConfigError{label + " movement timeout must be 1 to " + std::to_string(maxDuration) + " ms"});
-        }
     }
 
     void appendLocoNetAddressErrors(std::vector<ConfigError>& errors) const

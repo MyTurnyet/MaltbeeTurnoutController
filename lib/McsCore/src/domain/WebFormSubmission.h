@@ -6,11 +6,9 @@
 struct WebFormTurnoutField
 {
     std::string pin;
-    std::string feedbackPin;
     std::string orientation;
-    std::string settleMs;
-    std::string timeoutMs;
     std::string locoNetAddress;
+    std::string mqttWarning;
 };
 
 struct WebFormSubmission
@@ -22,4 +20,5 @@ struct WebFormSubmission
     std::string brokerPort;
     std::array<WebFormTurnoutField, 8> turnouts;
     bool clearWifiPassword = false;
+    std::array<std::string, 4> brokerHostOctets;
 };

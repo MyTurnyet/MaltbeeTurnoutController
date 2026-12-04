@@ -14,21 +14,21 @@ TEST_CASE("FakePositionReporter records a single report")
 {
     FakePositionReporter reporter;
 
-    reporter.report(TurnoutId(1), TurnoutState::Closed);
+    reporter.report(TurnoutId(1), TurnoutPosition::closed());
 
     REQUIRE(reporter.reports().size() == 1);
     REQUIRE(reporter.reports()[0].id == TurnoutId(1));
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Closed);
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::closed());
 }
 
 TEST_CASE("FakePositionReporter records multiple reports in order")
 {
     FakePositionReporter reporter;
 
-    reporter.report(TurnoutId(1), TurnoutState::Moving);
-    reporter.report(TurnoutId(1), TurnoutState::Thrown);
+    reporter.report(TurnoutId(1), TurnoutPosition::closed());
+    reporter.report(TurnoutId(1), TurnoutPosition::thrown());
 
     REQUIRE(reporter.reports().size() == 2);
-    REQUIRE(reporter.reports()[0].state == TurnoutState::Moving);
-    REQUIRE(reporter.reports()[1].state == TurnoutState::Thrown);
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::closed());
+    REQUIRE(reporter.reports()[1].position == TurnoutPosition::thrown());
 }

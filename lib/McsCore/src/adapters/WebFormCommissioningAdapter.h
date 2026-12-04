@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,17 @@ public:
         }
 
         CommissioningSession staged = session_;
+        const auto host = brokerInput(form);
+        if (!host)
+        {
+            return "ERROR: Enter a complete broker IPv4 address or a hostname, using only one field.";
+        }
+        const auto broker = staged.apply(CommandLineParser::parseBroker(*host, form.brokerPort));
+        if (isError(broker.response))
+        {
+            return broker.response;
+        }
+
         for (const std::string& line : buildCommandLines(form))
         {
             CommissioningResult result = staged.apply(CommandLineParser::parse(line));
@@ -72,33 +84,50 @@ public:
         WebFormSubmission form;
         form.nodeId = config.id().value() == 0 ? "" : std::to_string(config.id().value());
         form.wifiSsid = config.wifi().ssid();
-        form.brokerHost = config.broker().host();
+        const auto& host = config.broker().host();
+        form.brokerHost = host == "..." ? "" : host;
         form.brokerPort = std::to_string(config.broker().port());
 
         for (size_t i = 0; i < form.turnouts.size(); ++i)
         {
             const TurnoutConfig& turnout = config.turnouts()[i];
+            form.turnouts[i].mqttWarning = config.mqttTurnoutWarning(i);
             if (config.locoNetAddresses()[i] != 0)
             {
                 form.turnouts[i].locoNetAddress = std::to_string(config.locoNetAddresses()[i]);
             }
-            if (form.nodeId.empty() && turnout.outputPin() == TurnoutPins::kUnwired
-                && turnout.feedbackPin() == TurnoutPins::kUnwired)
+            if (form.nodeId.empty() && turnout.outputPin() == TurnoutPins::kUnwired)
             {
                 continue;
             }
 
             form.turnouts[i].pin = std::to_string(turnout.outputPin());
-            form.turnouts[i].feedbackPin = std::to_string(turnout.feedbackPin());
             form.turnouts[i].orientation = turnout.orientation().isInverted() ? "inverted" : "normal";
-            form.turnouts[i].settleMs = std::to_string(turnout.settleDuration().milliseconds());
-            form.turnouts[i].timeoutMs = std::to_string(turnout.movementTimeout().milliseconds());
         }
 
         return form;
     }
 
 private:
+    static std::optional<std::string> brokerInput(const WebFormSubmission& form)
+    {
+        const auto& octets = form.brokerHostOctets;
+        if (octets == std::array<std::string, 4>{})
+        {
+            return form.brokerHost;
+        }
+        if (!form.brokerHost.empty())
+        {
+            return std::nullopt;
+        }
+        const auto host = octets[0] + "." + octets[1] + "." + octets[2] + "." + octets[3];
+        if (BrokerAddress::ipv4Octets(host).front().empty())
+        {
+            return std::nullopt;
+        }
+        return host;
+    }
+
     static bool isError(const std::string& response)
     {
         return response.rfind("ERROR", 0) == 0;
@@ -108,22 +137,18 @@ private:
     {
         std::vector<std::string> lines;
         lines.push_back("id " + form.nodeId);
-        lines.push_back("broker " + form.brokerHost + " " + form.brokerPort);
 
         for (size_t i = 0; i < form.turnouts.size(); ++i)
         {
             const WebFormTurnoutField& field = form.turnouts[i];
-            if (field.pin.empty() && field.feedbackPin.empty())
+            if (field.pin.empty())
             {
                 continue;
             }
 
             lines.push_back("turnout " + std::to_string(i + 1)
                 + " pin " + field.pin
-                + " fb " + field.feedbackPin
-                + " orientation " + field.orientation
-                + " settle " + field.settleMs
-                + " timeout " + field.timeoutMs);
+                + " orientation " + field.orientation);
         }
 
         for (size_t i = 0; i < form.turnouts.size(); ++i)

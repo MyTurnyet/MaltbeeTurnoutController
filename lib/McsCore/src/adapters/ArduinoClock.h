@@ -7,13 +7,9 @@
 #include "domain/Instant.h"
 #include "ports/Clock.h"
 
-// millis() wraps after ~49 days; per docs/software-class-list.md open item
-// 10.6, deliberately unhandled here — a reboot happens well inside that
-// window in practice, and Instant/Duration's unsigned-arithmetic comparisons
-// already tolerate the single wrap-around case a reboot doesn't cover.
-//
 // Implements the shared mcs-core Clock port (used by the mcs-net links) and
-// also offers now() for this project's own Instant-based code.
+// offers now() for this project's Instant-based code. Subtract Instants to
+// measure elapsed time across the 32-bit millis() rollover.
 class ArduinoClock final : public Clock
 {
 public:

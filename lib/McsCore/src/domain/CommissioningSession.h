@@ -11,9 +11,6 @@
 #include "domain/WifiCredentials.h"
 #include "domain/BrokerAddress.h"
 #include "domain/TurnoutConfig.h"
-#include "domain/Orientation.h"
-#include "domain/Level.h"
-#include "domain/TurnoutPosition.h"
 #include "ports/ConfigStore.h"
 
 struct CommissioningResult
@@ -27,6 +24,11 @@ class CommissioningSession
 public:
     explicit CommissioningSession(ConfigStore& store)
         : store_(store), draft_(store.load().value_or(NodeConfig::factoryDefault()))
+    {
+    }
+
+    CommissioningSession(ConfigStore& store, NodeConfig initialDraft)
+        : store_(store), draft_(std::move(initialDraft))
     {
     }
 
@@ -122,10 +124,7 @@ private:
         {
             const TurnoutConfig& turnout = draft_.turnouts()[i];
             text += "turnout " + std::to_string(i + 1) + ": pin=" + std::to_string(turnout.outputPin())
-                + " fb=" + std::to_string(turnout.feedbackPin())
-                + " orientation=" + (isInverted(turnout.orientation()) ? "inverted" : "normal")
-                + " settle=" + std::to_string(turnout.settleDuration().milliseconds())
-                + " timeout=" + std::to_string(turnout.movementTimeout().milliseconds())
+                + " orientation=" + (turnout.orientation().isInverted() ? "inverted" : "normal")
                 + "\n";
         }
 
@@ -140,13 +139,14 @@ private:
     std::string formatAddressLine(int index) const
     {
         const int address = draft_.locoNetAddresses()[index];
-        return "address " + std::to_string(index + 1) + ": "
+        std::string line = "address " + std::to_string(index + 1) + ": "
             + (address == 0 ? std::string("(unconfigured)") : std::to_string(address)) + "\n";
-    }
-
-    static bool isInverted(Orientation orientation)
-    {
-        return orientation.toLevel(TurnoutPosition::closed()) == Level::High;
+        const auto warning = draft_.mqttTurnoutWarning(index);
+        if (!warning.empty())
+        {
+            line += "WARNING: " + warning + "\n";
+        }
+        return line;
     }
 
     ConfigStore& store_;
