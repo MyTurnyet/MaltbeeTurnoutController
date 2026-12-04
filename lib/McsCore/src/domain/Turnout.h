@@ -25,14 +25,22 @@ public:
         output_.write(orientation_.toLevel(commandedPosition_));
     }
 
-    void moveTo(TurnoutPosition position)
+    void begin(TurnoutPosition position)
+    {
+        commandedPosition_ = position;
+        begin();
+    }
+
+    bool moveTo(TurnoutPosition position)
     {
         output_.write(orientation_.toLevel(position));
         if (position != commandedPosition_)
         {
             commandedPosition_ = position;
             reportCurrent();
+            return true;
         }
+        return false;
     }
 
     void reportCurrent()

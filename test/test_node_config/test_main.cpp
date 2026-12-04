@@ -260,3 +260,16 @@ TEST_CASE("validate allows many turnouts to be unconfigured at once")
 {
     REQUIRE(validConfig().withLocoNetAddress(0, 9).validate().empty());
 }
+
+TEST_CASE("one MQTT mapping filters incomplete channels without changing their saved settings")
+{
+    const auto config = NodeConfig::factoryDefault().withId(NodeId(3))
+        .withLocoNetAddress(0, 41)
+        .withTurnout(1, TurnoutConfig(TurnoutId(2), 14, Orientation::normal()))
+        .withTurnout(2, TurnoutConfig(TurnoutId(3), 27, Orientation::normal()))
+        .withLocoNetAddress(2, 43);
+
+    REQUIRE(config.validate().empty());
+    REQUIRE(config.mqttTurnoutAddresses() == std::array<int, 8>{0, 0, 43, 0, 0, 0, 0, 0});
+    REQUIRE(config.locoNetAddresses()[0] == 41);
+}

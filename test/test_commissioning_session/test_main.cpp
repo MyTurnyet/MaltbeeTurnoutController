@@ -213,3 +213,19 @@ TEST_CASE("apply(Show) reports each turnout's LocoNet address, or that it is unc
     REQUIRE(result.response.find("address 1: (unconfigured)\n") != std::string::npos);
     REQUIRE(result.response.find("address 2: 41\n") != std::string::npos);
 }
+
+TEST_CASE("staged address and wiring saves retain channel-specific MQTT warnings")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    session.apply(ParsedCommand::setId(3));
+    session.apply(ParsedCommand::setLocoNetAddress(0, 41));
+    session.apply(ParsedCommand::setTurnout(1, makeTurnoutConfig(2, 14)));
+
+    REQUIRE(session.apply(ParsedCommand::save()).response.find("OK: saved") == 0);
+    REQUIRE(store.saved()->locoNetAddresses()[0] == 41);
+
+    const auto show = session.apply(ParsedCommand::show()).response;
+    REQUIRE(show.find("Turnout 1 has a LocoNet address but no direction GPIO") != std::string::npos);
+    REQUIRE(show.find("Turnout 2 is wired but has no LocoNet address") != std::string::npos);
+}

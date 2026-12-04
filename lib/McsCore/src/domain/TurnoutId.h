@@ -7,6 +7,14 @@ public:
     {
     }
 
+    static TurnoutId forNode(int node, int channel)
+    {
+        return TurnoutId(node * 100 + channel);
+    }
+
+    int node() const { return value_ / 100; }
+    int channel() const { return value_ % 100; }
+
     int value() const
     {
         return value_;

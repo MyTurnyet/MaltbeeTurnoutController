@@ -1,9 +1,16 @@
 #pragma once
 
+enum class SetupModeRequest
+{
+    None,
+    Requested,
+    StorageError
+};
+
 class SetupModeRequestStore
 {
 public:
     virtual ~SetupModeRequestStore() = default;
-    virtual void requestOnNextBoot() = 0;
-    virtual bool consumeRequest() = 0;
+    virtual bool requestOnNextBoot() = 0;
+    virtual SetupModeRequest consumeRequest() = 0;
 };

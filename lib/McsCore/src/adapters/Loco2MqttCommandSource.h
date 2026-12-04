@@ -10,8 +10,7 @@
 #include "ports/TurnoutCommandSink.h"
 
 // Turns the states Loco2MQTT publishes for this board's LocoNet addresses
-// into commands for the board's own turnouts. Nothing is subscribed until
-// listen() is called, so a blocked node can stay silent.
+// into commands for the board's own turnouts after listen() registers them.
 class Loco2MqttCommandSource
 {
 public:
@@ -38,19 +37,19 @@ public:
         }
     }
 
-    // Edge-triggered: true if a command was dispatched since the last call.
-    bool consumeReceived()
+    void discardPending()
     {
-        const bool wasReceived = received_;
-        received_ = false;
-        return wasReceived;
+        Loco2MqttStateUpdate update{};
+        while (states_ && states_->poll(update))
+        {
+            // These updates belong to the previous connection.
+        }
     }
 
 private:
     void dispatch(const Loco2MqttStateUpdate& update)
     {
-        sink_.command(TurnoutId(nodeId_ * 100 + update.channel), positionFor(update.position));
-        received_ = true;
+        sink_.command(TurnoutId::forNode(nodeId_, update.channel), positionFor(update.position));
     }
 
     TurnoutPosition positionFor(Loco2MqttPosition position) const
@@ -63,5 +62,4 @@ private:
     int nodeId_;
     std::array<int, 8> locoNetAddresses_;
     std::optional<Loco2MqttStateSource8> states_;
-    bool received_ = false;
 };

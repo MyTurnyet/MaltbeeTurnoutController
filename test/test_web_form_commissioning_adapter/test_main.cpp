@@ -10,6 +10,7 @@
 #include "domain/TurnoutConfig.h"
 #include "domain/TurnoutId.h"
 #include "domain/Orientation.h"
+#include "domain/SetupFormRenderer.h"
 #include "support/FakeConfigStore.h"
 
 namespace
@@ -80,6 +81,122 @@ TEST_CASE("WebFormCommissioningAdapter has not requested a reboot before submit 
     WebFormCommissioningAdapter adapter(session);
 
     REQUIRE_FALSE(adapter.rebootRequested());
+}
+
+TEST_CASE("an unrelated portal edit keeps the saved hostname")
+{
+    FakeConfigStore store;
+    store.save(seededConfig().withBroker(BrokerAddress("broker.shed.local", 1883)));
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+
+    auto form = adapter.currentValues();
+    const auto page = SetupFormRenderer::render(form);
+    REQUIRE(page.find("name='broker_hostname' value='broker.shed.local'") != std::string::npos);
+
+    form.wifiSsid = "Another Layout Room";
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->broker() == BrokerAddress("broker.shed.local", 1883));
+}
+
+TEST_CASE("portal commissioning can use discovery without a fallback host")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+
+    auto form = fullyValidSubmission();
+    form.brokerHost.clear();
+
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->broker() == BrokerAddress("", 1883));
+}
+
+TEST_CASE("The old empty broker placeholder can be resaved as discovery only")
+{
+    FakeConfigStore store;
+    store.save(seededConfig().withBroker(BrokerAddress("...", 1883)));
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+
+    const auto form = adapter.currentValues();
+    REQUIRE(form.brokerHost.empty());
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->broker() == BrokerAddress("", 1883));
+}
+
+TEST_CASE("portal commissioning rejects an invalid fallback address or port")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    auto form = fullyValidSubmission();
+
+    SECTION("a partial IPv4 address")
+    {
+        form.brokerHost = "192.168..50";
+    }
+    SECTION("an IPv4 octet above range")
+    {
+        form.brokerHost = "192.168.256.50";
+    }
+    SECTION("an explicit port above range")
+    {
+        form.brokerPort = "65536";
+    }
+    SECTION("a submitted IPv4 form with a missing octet")
+    {
+        form.brokerHost.clear();
+        form.brokerHostOctets = {"192", "168", "", "50"};
+    }
+    SECTION("a hostname and a separate IPv4 address")
+    {
+        form.brokerHost = "shed.local";
+        form.brokerHostOctets = {"192", "168", "1", "50"};
+    }
+
+    REQUIRE(adapter.submit(form).find("ERROR:") == 0);
+    REQUIRE_FALSE(store.saved().has_value());
+    REQUIRE_FALSE(adapter.rebootRequested());
+}
+
+TEST_CASE("portal commissioning submits a filled IPv4 form using separate octets")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    auto form = fullyValidSubmission();
+    form.brokerHost.clear();
+    form.brokerHostOctets = {"192", "168", "14", "50"};
+
+    REQUIRE(adapter.submit(form) == "REBOOTING");
+    REQUIRE(store.saved()->broker() == BrokerAddress("192.168.14.50", 1883));
+}
+
+TEST_CASE("portal identifies an address-first channel without modifying the stored draft")
+{
+    FakeConfigStore store;
+    store.save(NodeConfig::factoryDefault().withId(NodeId(3)).withLocoNetAddress(3, 44));
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+
+    const auto page = SetupFormRenderer::render(adapter.currentValues());
+
+    REQUIRE(page.find("Turnout 4 has a LocoNet address but no direction GPIO") != std::string::npos);
+    REQUIRE(store.saved()->locoNetAddresses()[3] == 44);
+}
+
+TEST_CASE("portal rejects malformed fields without echoing submitted text")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    auto form = fullyValidSubmission();
+    form.nodeId = "bad-id extra";
+
+    const auto response = adapter.submit(form);
+    REQUIRE(response.find("ERROR:") == 0);
+    REQUIRE(response.find("bad-id") == std::string::npos);
 }
 
 TEST_CASE("WebFormCommissioningAdapter leaves turnout slots with an empty pin unchanged")

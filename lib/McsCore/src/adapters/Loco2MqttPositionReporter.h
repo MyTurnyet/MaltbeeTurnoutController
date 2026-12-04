@@ -31,8 +31,8 @@ public:
 private:
     int addressFor(TurnoutId id) const
     {
-        const int channel = id.value() % 100;
-        const bool ours = id.value() / 100 == nodeId_ && channel >= 1 && channel <= 8;
+        const int channel = id.channel();
+        const bool ours = id.node() == nodeId_ && channel >= 1 && channel <= 8;
         return ours ? locoNetAddresses_[channel - 1] : 0;
     }
 

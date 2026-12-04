@@ -31,6 +31,20 @@ TEST_CASE("begin drives the initial Closed level according to orientation")
     REQUIRE(invertedOutput.level() == Level::High);
 }
 
+TEST_CASE("a restored logical direction initializes GPIO without announcing a change")
+{
+    FakeDigitalOutput output;
+    FakePositionReporter reporter;
+    Turnout turnout(TurnoutId(1), output, Orientation::normal(), reporter);
+
+    turnout.begin(TurnoutPosition::thrown());
+
+    REQUIRE(output.level() == Level::High);
+    REQUIRE(reporter.reports().empty());
+    turnout.reportCurrent();
+    REQUIRE(reporter.reports()[0].position == TurnoutPosition::thrown());
+}
+
 TEST_CASE("moveTo reports the commanded position immediately")
 {
     FakeDigitalOutput output;

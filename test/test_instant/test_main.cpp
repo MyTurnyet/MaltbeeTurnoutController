@@ -1,6 +1,8 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
+
 #include "domain/Instant.h"
 
 TEST_CASE("Subtracting an earlier Instant yields the elapsed Duration")
@@ -25,10 +27,10 @@ TEST_CASE("Instants with equal milliseconds are equal")
     REQUIRE(Instant(100) != Instant(200));
 }
 
-TEST_CASE("Instants compare by milliseconds")
+TEST_CASE("Elapsed time is consistent when unsigned millisecond instants wrap")
 {
-    REQUIRE(Instant(100) < Instant(200));
-    REQUIRE(Instant(100) <= Instant(100));
-    REQUIRE(Instant(200) > Instant(100));
-    REQUIRE(Instant(100) >= Instant(100));
+    Instant beforeWrap(UINT32_MAX - 59);
+    Instant afterWrap(40);
+    REQUIRE((afterWrap - beforeWrap) == Duration(100));
+    REQUIRE((beforeWrap + Duration(100)) == afterWrap);
 }

@@ -1,6 +1,8 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
+#include <vector>
+
 #include "domain/GatedCommandSink.h"
 #include "support/FakeCommandGate.h"
 #include "support/FakeTurnoutCommandSink.h"
@@ -42,4 +44,23 @@ TEST_CASE("the gate is checked on every command")
 
     REQUIRE(inner.commands().size() == 1);
     REQUIRE(inner.commands()[0].first == TurnoutId(302));
+}
+
+TEST_CASE("The command observer sees both blocked and accepted requests")
+{
+    FakeTurnoutCommandSink inner;
+    FakeCommandGate gate(false);
+    std::vector<bool> decisions;
+    GatedCommandSink sink(inner, gate, [&](TurnoutId id, TurnoutPosition direction, bool accepted) {
+        REQUIRE(id == TurnoutId::forNode(3, 1));
+        REQUIRE(direction == TurnoutPosition::thrown());
+        decisions.push_back(accepted);
+    });
+
+    sink.command(TurnoutId::forNode(3, 1), TurnoutPosition::thrown());
+    gate.setOpen(true);
+    sink.command(TurnoutId::forNode(3, 1), TurnoutPosition::thrown());
+
+    REQUIRE(decisions == std::vector<bool>{false, true});
+    REQUIRE(inner.commands().size() == 1);
 }

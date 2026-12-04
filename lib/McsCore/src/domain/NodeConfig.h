@@ -111,6 +111,32 @@ public:
         return locoNetAddresses_;
     }
 
+    std::array<int, 8> mqttTurnoutAddresses() const
+    {
+        auto active = locoNetAddresses_;
+        for (std::size_t channel = 0; channel < active.size(); ++channel)
+        {
+            if (!hasDirectionPin(channel) || active[channel] < kMinLocoNetAddress || active[channel] > kMaxLocoNetAddress)
+            {
+                active[channel] = 0;
+            }
+        }
+        return active;
+    }
+
+    std::string mqttTurnoutWarning(std::size_t channel) const
+    {
+        const bool addressed = locoNetAddresses_[channel] != 0;
+        const bool wired = hasDirectionPin(channel);
+        if (addressed == wired)
+        {
+            return {};
+        }
+        const auto label = "Turnout " + std::to_string(channel + 1);
+        return label + (addressed ? " has a LocoNet address but no direction GPIO"
+                                  : " is wired but has no LocoNet address") + "; MQTT is inactive.";
+    }
+
     NodeConfig withLocoNetAddress(int index, int address) const
     {
         std::array<int, 8> updated = locoNetAddresses_;
@@ -125,6 +151,10 @@ public:
         if (id_.value() < 1 || id_.value() > 16)
         {
             errors.push_back(ConfigError{"Node id out of range (must be 1-16)"});
+        }
+        if (!BrokerAddress::validPort(broker_.port()))
+        {
+            errors.push_back(ConfigError{"Broker port out of range (must be 1-65535)"});
         }
 
         std::vector<int> seenPins;
@@ -149,6 +179,12 @@ public:
     }
 
 private:
+    bool hasDirectionPin(std::size_t channel) const
+    {
+        const auto& allowed = TurnoutPins::kOutput;
+        return std::find(allowed.begin(), allowed.end(), turnouts_[channel].outputPin()) != allowed.end();
+    }
+
     static void appendPinErrors(const TurnoutConfig& turnout, std::vector<int>& seenPins,
         std::vector<ConfigError>& errors)
     {

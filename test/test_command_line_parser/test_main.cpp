@@ -48,6 +48,33 @@ TEST_CASE("rejects broker with a non-numeric port")
     REQUIRE(CommandLineParser::parse("broker host.example.com abc").type() == CommandType::Invalid);
 }
 
+TEST_CASE("rejects explicit TCP broker ports outside the supported range")
+{
+    REQUIRE(CommandLineParser::parse("broker mqtt.local 0").type() == CommandType::Invalid);
+    REQUIRE(CommandLineParser::parse("broker mqtt.local 65536").type() == CommandType::Invalid);
+    REQUIRE(CommandLineParser::parse("broker mqtt.local 65535").type() == CommandType::SetBroker);
+}
+
+TEST_CASE("accepts a blank serial fallback host for broker discovery")
+{
+    const auto command = CommandLineParser::parse("broker \"\" 1883");
+
+    REQUIRE(command.type() == CommandType::SetBroker);
+    REQUIRE(command.brokerHost().empty());
+    REQUIRE(command.brokerPort() == 1883);
+}
+
+TEST_CASE("rejects malformed Wi-Fi input without including the credentials in the error")
+{
+    auto extra = CommandLineParser::parse("wifi layout test-secret extra");
+    REQUIRE(extra.type() == CommandType::Invalid);
+    REQUIRE(extra.invalidReason().find("test-secret") == std::string::npos);
+
+    auto unclosed = CommandLineParser::parse("wifi layout \"test-secret");
+    REQUIRE(unclosed.type() == CommandType::Invalid);
+    REQUIRE(unclosed.invalidReason().find("test-secret") == std::string::npos);
+}
+
 TEST_CASE("parses turnout command")
 {
     ParsedCommand command = CommandLineParser::parse(

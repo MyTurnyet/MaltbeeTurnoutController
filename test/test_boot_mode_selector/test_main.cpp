@@ -69,3 +69,17 @@ TEST_CASE("BootModeSelector selects WirelessSetup when requested, even with an i
 {
     REQUIRE(BootModeSelector::select(NodeConfig::factoryDefault(), true) == BootMode::WirelessSetup);
 }
+
+TEST_CASE("An older review draft cannot enable normal boot after a newer config failure")
+{
+    const StoredConfiguration corrupt{ConfigurationState::Corrupt, std::nullopt, fullyValidConfig()};
+    REQUIRE(corrupt.commissioningDraft() == fullyValidConfig());
+    REQUIRE(BootModeSelector::select(corrupt, false) == BootMode::NeedsCommissioning);
+    REQUIRE(BootModeSelector::select(corrupt, true) == BootMode::WirelessSetup);
+}
+
+TEST_CASE("A readable older config remains active when the newer record is absent")
+{
+    const StoredConfiguration older{ConfigurationState::Older, fullyValidConfig(), std::nullopt};
+    REQUIRE(BootModeSelector::select(older, false) == BootMode::Normal);
+}

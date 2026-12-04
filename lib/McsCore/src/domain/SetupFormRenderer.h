@@ -1,72 +1,15 @@
 #pragma once
 
 #include <array>
-#include <cctype>
 #include <string>
 
+#include "domain/BrokerAddress.h"
 #include "domain/TurnoutPins.h"
 #include "domain/WebFormSubmission.h"
 
 class SetupFormRenderer
 {
 public:
-    // Splits a dotted-quad IPv4 string into its 4 octets. Returns
-    // {"", "", "", ""} unless the string is exactly 4 dot-separated numeric
-    // parts, each in 0-255 - used to pre-fill the setup form's broker-host
-    // boxes without ever showing a misleading default for an unset or
-    // non-IPv4 (e.g. hostname) saved value.
-    static std::array<std::string, 4> splitIpv4Octets(const std::string& host)
-    {
-        std::array<std::string, 4> empty{"", "", "", ""};
-        std::array<std::string, 4> parts;
-        size_t partIndex = 0;
-        std::string current;
-
-        for (char c : host)
-        {
-            if (c == '.')
-            {
-                if (partIndex >= 4)
-                {
-                    return empty;
-                }
-                parts[partIndex++] = current;
-                current.clear();
-            }
-            else
-            {
-                current += c;
-            }
-        }
-
-        if (partIndex != 3)
-        {
-            return empty;
-        }
-        parts[partIndex++] = current;
-
-        for (const std::string& part : parts)
-        {
-            if (part.empty() || part.size() > 3)
-            {
-                return empty;
-            }
-            for (char c : part)
-            {
-                if (!std::isdigit(static_cast<unsigned char>(c)))
-                {
-                    return empty;
-                }
-            }
-            if (std::stoi(part) > 255)
-            {
-                return empty;
-            }
-        }
-
-        return parts;
-    }
-
     // A saved SSID or broker value could contain HTML-significant
     // characters - escape before embedding in an attribute value so it
     // can't break the page or inject markup back into the same form.
@@ -100,9 +43,11 @@ public:
         return escaped;
     }
 
-    static std::string render(const WebFormSubmission& values)
+    static std::string render(const WebFormSubmission& values, bool directionRecoveryAvailable = false,
+        bool reviewingOlderConfig = false)
     {
-        std::array<std::string, 4> octets = splitIpv4Octets(values.brokerHost);
+        const auto octets = BrokerAddress::ipv4Octets(values.brokerHost);
+        const std::string hostname = octets.front().empty() ? values.brokerHost : "";
 
         std::string html;
         html += "<!DOCTYPE html><html><head>";
@@ -110,6 +55,14 @@ public:
         html += "<style>" + kStyle + "</style></head><body>";
         html += "<div class='card'><h1>Tortoise Setup</h1>";
         html += "<p class='subtitle'>Configure this board's network settings</p>";
+        if (reviewingOlderConfig)
+        {
+            html += "<p class='warning'>Review this older configuration and save it explicitly to use it.</p>";
+        }
+        if (directionRecoveryAvailable)
+        {
+            html += "<p><a href='/recovery'>Turnout direction recovery</a></p>";
+        }
         html += "<form method='POST' action='/submit'>";
         html += "<label>Node ID</label><select name='id'>" + renderIdOptions(values.nodeId) + "</select>";
         html += "<label>WiFi SSID</label><input name='wifi_ssid' value='" + escapeHtml(values.wifiSsid) + "'>";
@@ -118,7 +71,7 @@ public:
             "<p class='help'>Leave blank to keep the saved password.</p>"
             "<label><input name='clear_wifi_password' type='checkbox' value='1'> "
             "Clear saved password for an open network</label>";
-        html += "<label>Broker Host</label><div class='octets'>";
+        html += "<label>Broker IPv4 address</label><div class='octets'>";
         for (size_t i = 0; i < octets.size(); ++i)
         {
             if (i > 0)
@@ -129,11 +82,15 @@ public:
                 + "' type='number' min='0' max='255' value='" + escapeHtml(octets[i]) + "'>";
         }
         html += "</div>";
+        html += "<label for='broker_hostname'>Broker hostname</label><input id='broker_hostname' name='broker_hostname' value='"
+            + escapeHtml(hostname) + "'>";
+        html += "<p class='help'>Enter an IPv4 address or a hostname. Leave both blank for mDNS discovery only.</p>";
         html += "<label>Broker Port</label><input name='broker_port' type='number' value='"
-            + escapeHtml(values.brokerPort) + "'>";
+            + escapeHtml(values.brokerPort) + "' min='1' max='65535' required>";
         html += "<details><summary>Advanced: Turnout Wiring</summary>";
         html += "<p class='warning'>Saving this form applies pin assignments to every "
             "channel below, including ones you don't change here.</p>";
+        html += "<p class='warning'>Select not wired for unused outputs.</p>";
         for (size_t i = 0; i < values.turnouts.size(); ++i)
         {
             html += renderTurnoutChannel(static_cast<int>(i) + 1, values.turnouts[i]);
@@ -141,6 +98,37 @@ public:
         html += "</details>";
         html += "<button type='submit'>Save</button>";
         html += "</form></div></body></html>";
+        return html;
+    }
+
+    static std::string renderDirectionRecovery(const std::string& status, const std::string& response = {})
+    {
+        std::string html = "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>";
+        html += "<style>" + kStyle + "pre{white-space:pre-wrap}</style></head><body>";
+        html += "<main class='card'><h1>Turnout direction recovery</h1>";
+        if (!response.empty())
+        {
+            html += "<p role='status'>" + escapeHtml(response) + "</p>";
+        }
+        html += "<pre>" + escapeHtml(status) + "</pre><p><a href='/recovery'>Refresh status</a></p>";
+        html += "<p>The motor bridges stay disabled during wireless setup. After staging local directions, restart the board. "
+            "Normal startup collects any remaining MQTT directions before enabling the bridges.</p>";
+        html += "<form method='post' action='/recovery'>"
+            "<label for='recovery_channel'>Turnout channel</label><select id='recovery_channel' name='recovery_channel' required>"
+            "<option value='' selected>Choose a channel</option>";
+        for (int channel = 1; channel <= 8; ++channel)
+        {
+            const auto number = std::to_string(channel);
+            html += "<option value='" + number + "'>" + number + "</option>";
+        }
+        html += "</select><label for='recovery_direction'>Direction</label>"
+            "<select id='recovery_direction' name='recovery_direction' required>"
+            "<option value='' selected>Choose a direction</option><option value='closed'>Closed</option>"
+            "<option value='thrown'>Thrown</option></select>"
+            "<button type='submit' name='recovery_action' value='stage'>Set initial direction</button></form>";
+        html += "<form method='post' action='/recovery'>"
+            "<button type='submit' name='recovery_action' value='reset'>Reset saved directions</button></form>";
+        html += "<p><a href='/'>Back to setup</a></p></main></body></html>";
         return html;
     }
 
@@ -205,6 +193,10 @@ private:
             + renderOrientationOptions(field.orientation) + "</select>";
         html += "<label>LocoNet Address</label><input name='" + prefix + "addr' type='number' min='0' max='2048' value='"
             + escapeHtml(field.locoNetAddress) + "'>";
+        if (!field.mqttWarning.empty())
+        {
+            html += "<p class='warning'>" + escapeHtml(field.mqttWarning) + "</p>";
+        }
         html += "</fieldset>";
         return html;
     }

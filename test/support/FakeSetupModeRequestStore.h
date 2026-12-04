@@ -5,16 +5,17 @@
 class FakeSetupModeRequestStore : public SetupModeRequestStore
 {
 public:
-    void requestOnNextBoot() override
+    bool requestOnNextBoot() override
     {
         pending_ = true;
+        return true;
     }
 
-    bool consumeRequest() override
+    SetupModeRequest consumeRequest() override
     {
         bool wasPending = pending_;
         pending_ = false;
-        return wasPending;
+        return wasPending ? SetupModeRequest::Requested : SetupModeRequest::None;
     }
 
 private:

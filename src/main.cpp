@@ -1,278 +1,187 @@
 #include <Arduino.h>
+#include <esp_system.h>
 
+#include "adapters/ArduinoClock.h"
+#include "adapters/CaptivePortalServer.h"
+#include "adapters/ControllerDirectionRecovery.h"
 #include "adapters/ControllerNode.h"
-#include "adapters/EspUartPort.h"
-#include "adapters/NvsConfigStore.h"
-#include "adapters/NvsSetupModeRequestStore.h"
-#include "adapters/SerialCommissioningAdapter.h"
-#include "adapters/ButtonSetupModeTrigger.h"
-#include "adapters/ButtonIdentifyRequestTrigger.h"
+#include "adapters/EspDeviceIdentity.h"
 #include "adapters/EspDigitalInput.h"
 #include "adapters/EspDigitalOutput.h"
-#include "adapters/ArduinoClock.h"
-#include "adapters/EspDeviceIdentity.h"
-#include "adapters/WebFormCommissioningAdapter.h"
-#include "adapters/CaptivePortalServer.h"
-#include "domain/CommissioningSession.h"
-#include "domain/NodeConfig.h"
-#include "domain/BootMode.h"
-#include "domain/BootModeSelector.h"
-#include "domain/BlinkOutIdentifier.h"
-#include "domain/FlashBurst.h"
-#include "domain/MotorDriverEnable.h"
-#include "domain/SteadyBlinker.h"
+#include "adapters/EspUartPort.h"
+#include "adapters/NvsConfigStore.h"
+#include "adapters/NvsDirectionStore.h"
+#include "adapters/NvsSetupModeRequestStore.h"
+#include "adapters/SerialCommissioningAdapter.h"
 #include "adapters/SingleLedBlinkIndicator.h"
-#include "ports/BootModeIndicator.h"
-#include "domain/Deadline.h"
-#include "domain/Level.h"
-#include "domain/Duration.h"
-#include "domain/Instant.h"
+#include "adapters/WebFormCommissioningAdapter.h"
+#include "domain/BootButtonGestures.h"
+#include "domain/BootModeSelector.h"
+#include "domain/CommissioningSession.h"
+#include "domain/MotorDriverEnable.h"
+#include "domain/StatusLedArbiter.h"
 
 namespace
 {
-// Short-press window for the runtime identify-blink trigger (field
-// identification) - reuses the same physical BOOT pin, per
-// docs/software-class-list.md's "Field Identification: Blink-Out" design.
-constexpr unsigned long kIdentifyMinPressMs = 50;
-constexpr unsigned long kIdentifyMaxPressMs = 1500;
-
-// How long BOOT must be held, during normal runtime, before releasing it
-// re-enters wireless setup on the next boot. Deliberately well above
-// kIdentifyMaxPressMs above so a single release can never satisfy both
-// triggers. Read live in loop() rather than at boot time - see
-// ButtonSetupModeTrigger.h for why holding BOOT through an ESP32 power-on
-// can't be detected in application code at all.
-constexpr unsigned long kSetupModeHoldMs = 3000;
-
-// How long the identify-blink sequence stays active after a qualifying
-// short press, before the status LED goes dark again.
-constexpr unsigned long kIdentifyActiveMs = 5000;
-
-// Blink half-period for the distinct collision-error pattern - steady fast
-// blink, visually different from the per-id identify pattern.
-constexpr unsigned long kCollisionBlinkHalfPeriodMs = 250;
-
-// Blink half-period for the setup-mode indicator - rapid steady blink,
-// faster than the collision pattern above so the two are distinguishable
-// even though they never occur at the same time (mutually exclusive boot
-// modes). Lets a customer match the AP name in their WiFi list to the
-// physical board - see docs/software-class-list.md's "Entering Setup Mode".
-constexpr unsigned long kSetupModeBlinkHalfPeriodMs = 100;
-
-// Timing for the MQTT turnout-command-received flash burst - three quick
-// flashes, lowest priority on the shared status LED (only shown when
-// neither collision- nor identify-blink is active). See
-// docs/superpowers/specs/2026-08-18-mqtt-activity-led-design.md.
-constexpr unsigned long kMqttFlashOnMs = 80;
-constexpr unsigned long kMqttFlashOffMs = 80;
-constexpr int kMqttFlashCount = 3;
-constexpr unsigned long kMqttFlashBurstTotalMs = (kMqttFlashOnMs + kMqttFlashOffMs) * kMqttFlashCount;
-
-// Status LED - the red D_LED (with its 330R R_LED) on the fabricated MTC
-// main board V1.0. Deliberately not GPIO 2: that pin is the TB6612 STBY
-// net (see kStandbyPin below), so driving a status pattern on it would
-// disable every bridge.
+// GPIO 2 is the shared TB6612 standby net. Only the dedicated red LED
+// on GPIO 23 is used for UI patterns.
+constexpr int kStandbyPin = 2;
 constexpr int kStatusLedPin = 23;
 
-// STBY, tied to all four TB6612 modules and pulled down by a 10k resistor.
-// Low disables all eight half-bridges, so no Tortoise can move until this
-// is driven high. The ESP32 dev board's blue onboard LED shares this net,
-// which makes it a "bridges enabled" indicator - never blink it.
-constexpr int kStandbyPin = 2;
+ControllerNode* node = nullptr;
+SerialCommissioningAdapter* serialAdapter = nullptr;
+WebFormCommissioningAdapter* webAdapter = nullptr;
+CaptivePortalServer* portal = nullptr;
+NvsSetupModeRequestStore* setupRequests = nullptr;
+EspDigitalInput* bootInput = nullptr;
+EspDigitalOutput* statusLed = nullptr;
+ArduinoClock* clockInput = nullptr;
+SingleLedBlinkIndicator* bootIndicator = nullptr;
+StatusLedArbiter* normalLed = nullptr;
+BootButtonGestures gestures;
+
+const char* bootName(BootMode mode)
+{
+    switch (mode)
+    {
+    case BootMode::Normal: return "normal";
+    case BootMode::NeedsCommissioning: return "needs commissioning";
+    case BootMode::WirelessSetup: return "wireless setup";
+    }
+    return "unknown";
 }
 
-// setup() constructs ControllerNode and the other hardware adapters after
-// app_main() calls initArduino(). It loads NVS and passes the configuration
-// checked by BootModeSelector to the node.
-static ControllerNode* node = nullptr;
-static SerialCommissioningAdapter* commissioningAdapter = nullptr;
-static CaptivePortalServer* captivePortal = nullptr;
-static WebFormCommissioningAdapter* webFormAdapter = nullptr;
-static EspDigitalOutput* statusLed = nullptr;
-static ArduinoClock* blinkClock = nullptr;
-static ButtonIdentifyRequestTrigger* identifyTrigger = nullptr;
-static BlinkOutIdentifier* blinkIdentifier = nullptr;
-static SteadyBlinker* collisionBlinker = nullptr;
-static BootModeIndicator* bootModeIndicator = nullptr;
-static FlashBurst* mqttFlashBurst = nullptr;
-static ButtonSetupModeTrigger* runtimeSetupTrigger = nullptr;
-static NvsSetupModeRequestStore* setupRequestStore = nullptr;
-static Deadline identifyDeadline;
-static Instant identifyStart(0);
-static Deadline mqttActivityDeadline;
-static Instant mqttActivityStart(0);
+const char* configurationName(ConfigurationState state)
+{
+    switch (state)
+    {
+    case ConfigurationState::Current: return "current";
+    case ConfigurationState::Older: return "older supported format";
+    case ConfigurationState::Missing: return "missing";
+    case ConfigurationState::Corrupt: return "corrupt";
+    case ConfigurationState::ReadError: return "read error";
+    }
+    return "unknown";
+}
+}
 
 void setup()
 {
-    // Bench serial commissioning runs in parallel with every other mode
-    // below, regardless of config validity or wireless setup - it's a
-    // distinct physical channel (UART) from both the turnout GPIO/MQTT
-    // graph and the wireless setup AP/HTTP server.
-    static NvsConfigStore commissioningStore;
-    static CommissioningSession commissioningSession(commissioningStore);
+    static EspDigitalOutput standby(kStandbyPin);
+    static MotorDriverEnable bridge(standby);
+    bridge.disable();
+
     static EspUartPort uart(115200);
-    static SerialCommissioningAdapter adapter(uart, commissioningSession);
-    commissioningAdapter = &adapter;
+    static NvsConfigStore configStore;
+    static NvsDirectionStore directionStore;
+    static ControllerDirectionRecovery recovery(configStore, directionStore);
+    const auto stored = configStore.inspect();
+    static CommissioningSession commissioning(configStore, stored.commissioningDraft());
+    static SerialCommissioningAdapter serial(uart, commissioning, &recovery);
+    serialAdapter = &serial;
 
     static NvsSetupModeRequestStore requestStore;
-    setupRequestStore = &requestStore;
-    bool wirelessSetupRequested = requestStore.consumeRequest();
+    setupRequests = &requestStore;
+    const auto request = requestStore.consumeRequest();
+    if (request == SetupModeRequest::StorageError)
+    {
+        uart.write("mtc setup request could not be read or cleared\n");
+    }
+    const auto mode = BootModeSelector::select(stored, request == SetupModeRequest::Requested);
+    Serial.printf("mtc boot=%s reset=%d config=%s\n", bootName(mode),
+        static_cast<int>(esp_reset_reason()), configurationName(stored.state));
+    if (stored.olderDraft)
+    {
+        uart.write("mtc older config loaded as review draft; inspect and save it explicitly\n");
+    }
+    if (mode == BootMode::NeedsCommissioning && stored.active)
+    {
+        for (const auto& error : stored.active->validate())
+        {
+            uart.write("mtc config error: " + error.message + "\n");
+        }
+    }
 
-    const NodeConfig& config = commissioningSession.draft();
-    BootMode mode = BootModeSelector::select(config, wirelessSetupRequested);
-
-    // Shared with the runtime identify/setup-mode triggers below - same
-    // physical BOOT pin, distinguished by hold duration.
-    static EspDigitalInput bootPin(0, true);
-
-    // Status LED and its clock are shared across all three boot modes - only
-    // the pattern driving them differs.
     static EspDigitalOutput led(kStatusLedPin);
     statusLed = &led;
-    static ArduinoClock ledClock;
-    blinkClock = &ledClock;
-    static SingleLedBlinkIndicator bootIndicator(led, ledClock, Duration(kSetupModeBlinkHalfPeriodMs));
-    bootModeIndicator = &bootIndicator;
-    bootModeIndicator->show(mode);
-
-    // Hold the TB6612 bridges disabled while the turnout outputs are still
-    // being constructed below, and leave them disabled in both setup modes -
-    // only Normal mode enables them, once begin() has established each
-    // turnout's commanded level. The external pull-down already does this at
-    // power-on; this makes the firmware the owner of that state rather than
-    // relying on it.
-    static EspDigitalOutput standby(kStandbyPin);
-    static MotorDriverEnable motorDriver(standby);
-    motorDriver.disable();
+    static ArduinoClock clock;
+    clockInput = &clock;
+    static SingleLedBlinkIndicator indicator(led, clock, Duration(100));
+    bootIndicator = &indicator;
+    bootIndicator->show(mode);
 
     if (mode == BootMode::WirelessSetup)
     {
-        // Shares the same commissioningSession as bench serial - either
-        // channel edits the same draft NodeConfig, both save() to the same
-        // NvsConfigStore. ControllerNode is not constructed in this mode:
-        // the AP takes over WiFi instead of connecting to the home network.
-        static EspDeviceIdentity deviceIdentity;
-        static WebFormCommissioningAdapter formAdapter(commissioningSession);
-        webFormAdapter = &formAdapter;
-        static CaptivePortalServer portal(formAdapter, deviceIdentity.mac());
-        captivePortal = &portal;
-        captivePortal->begin();
-    }
-    else
-    {
-        // Normal and NeedsCommissioning both watch BOOT for the runtime
-        // gesture that (re-)enters wireless setup: hold for
-        // kSetupModeHoldMs, then release. This is the only way a
-        // factory-fresh board (NeedsCommissioning, no valid config yet)
-        // reaches wireless setup at all.
-        static ButtonSetupModeTrigger setupTrigger(bootPin, Duration(kSetupModeHoldMs));
-        runtimeSetupTrigger = &setupTrigger;
-
-        if (mode == BootMode::Normal)
+        static EspDeviceIdentity identity;
+        static WebFormCommissioningAdapter form(commissioning);
+        webAdapter = &form;
+        static CaptivePortalServer server(form, identity.mac(), &recovery, stored.olderDraft.has_value());
+        if (server.begin())
         {
-            static ControllerNode instance(config);
-            node = &instance;
-            node->begin();
-
-            // Turnout outputs now hold their commanded levels, so it is safe
-            // to let current reach the Tortoises.
-            motorDriver.enable();
-
-            // Field identification (short-press BOOT blinks the node's id),
-            // the collision-error pattern (steady fast blink, driven
-            // instead whenever ControllerNode::blocked() is true), and the
-            // MQTT turnout-command flash-burst (lowest priority - only
-            // shown when neither of the above is active) share the status
-            // LED - only meaningful once a node has an actual id and is
-            // subscribed to turnout commands, so these are only
-            // constructed in Normal mode.
-            static ButtonIdentifyRequestTrigger trigger(bootPin, Duration(kIdentifyMinPressMs), Duration(kIdentifyMaxPressMs));
-            identifyTrigger = &trigger;
-            static BlinkOutIdentifier identifier(config.id(), Duration(200), Duration(200), Duration(1000));
-            blinkIdentifier = &identifier;
-            static SteadyBlinker errorBlinker{Duration(kCollisionBlinkHalfPeriodMs)};
-            collisionBlinker = &errorBlinker;
-            static FlashBurst flasher(Duration(kMqttFlashOnMs), Duration(kMqttFlashOffMs), kMqttFlashCount);
-            mqttFlashBurst = &flasher;
+            portal = &server;
         }
+        else
+        {
+            uart.write("mtc wireless setup AP failed; USB is still available\n");
+        }
+        return;
+    }
+
+    static EspDigitalInput button(0, true);
+    bootInput = &button;
+    if (mode == BootMode::Normal)
+    {
+        static ControllerNode instance(*stored.active, directionStore, bridge);
+        node = &instance;
+        recovery.attach(instance);
+        node->begin();
+        static StatusLedArbiter arbiter(stored.active->id());
+        normalLed = &arbiter;
     }
 }
 
 void loop()
 {
-    Instant now = blinkClock->now();
-    bootModeIndicator->update();
-
-    if (runtimeSetupTrigger != nullptr)
+    bootIndicator->update();
+    BootButtonGesture gesture = BootButtonGesture::None;
+    if (bootInput)
     {
-        runtimeSetupTrigger->poll(now);
-        if (runtimeSetupTrigger->requested())
+        gesture = gestures.observe(bootInput->read(), clockInput->now());
+        if (gesture == BootButtonGesture::WirelessSetup)
         {
-            // BOOT was already observed released (see ButtonSetupModeTrigger)
-            // before this fires, so it's safe to restart here - GPIO0 won't
-            // be held low at the ROM's next strapping-pin sample.
-            setupRequestStore->requestOnNextBoot();
-            ESP.restart();
+            if (setupRequests->requestOnNextBoot())
+            {
+                ESP.restart();
+                return;
+            }
+            Serial.println("mtc could not save wireless setup request; release and retry");
         }
     }
 
-    if (node != nullptr)
-    {
-        node->tick();
-
-        if (node->blocked())
-        {
-            statusLed->write(collisionBlinker->levelAt(now - Instant(0)));
-        }
-        else
-        {
-            identifyTrigger->poll(now);
-            if (identifyTrigger->requested())
-            {
-                identifyDeadline.arm(now, Duration(kIdentifyActiveMs));
-                identifyStart = now;
-                node->republishAllStatus();
-            }
-
-            if (node->turnoutCommandReceived())
-            {
-                mqttActivityDeadline.arm(now, Duration(kMqttFlashBurstTotalMs));
-                mqttActivityStart = now;
-            }
-
-            bool identifying = identifyDeadline.armed() && !identifyDeadline.expired(now);
-            bool flashingMqtt = mqttActivityDeadline.armed() && !mqttActivityDeadline.expired(now);
-
-            Level level;
-            if (identifying)
-            {
-                level = blinkIdentifier->levelAt(now - identifyStart);
-            }
-            else if (flashingMqtt)
-            {
-                level = mqttFlashBurst->levelAt(now - mqttActivityStart);
-            }
-            else
-            {
-                level = Level::Low;
-            }
-            statusLed->write(level);
-        }
-    }
-
-    if (captivePortal != nullptr)
-    {
-        captivePortal->poll();
-
-        if (webFormAdapter->rebootRequested())
-        {
-            ESP.restart();
-        }
-    }
-
-    commissioningAdapter->poll();
-    if (commissioningAdapter->rebootRequested())
+    serialAdapter->poll();
+    if (serialAdapter->rebootRequested())
     {
         ESP.restart();
+        return;
+    }
+
+    if (node)
+    {
+        node->tick();
+        const bool identify = gesture == BootButtonGesture::Identify && !node->blocked();
+        if (identify)
+        {
+            node->republishAllStatus();
+        }
+        statusLed->write(normalLed->update(clockInput->now(), node->blocked(), identify, node->directionChanged()));
+    }
+
+    if (portal)
+    {
+        portal->poll();
+        if (webAdapter->rebootRequested())
+        {
+            ESP.restart();
+        }
     }
 }

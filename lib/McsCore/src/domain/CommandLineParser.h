@@ -2,10 +2,12 @@
 
 #include <cctype>
 #include <exception>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "domain/ParsedCommand.h"
+#include "domain/BrokerAddress.h"
 #include "domain/TurnoutId.h"
 #include "domain/TurnoutConfig.h"
 #include "domain/Orientation.h"
@@ -15,7 +17,12 @@ class CommandLineParser
 public:
     static ParsedCommand parse(const std::string& line)
     {
-        std::vector<std::string> tokens = tokenize(line);
+        const auto words = tokenize(line);
+        if (!words)
+        {
+            return ParsedCommand::invalid("malformed quoted argument");
+        }
+        const auto& tokens = *words;
 
         if (tokens.empty())
         {
@@ -34,7 +41,7 @@ public:
         }
         if (keyword == "broker" && tokens.size() == 3)
         {
-            return parseSetBroker(tokens);
+            return parseBroker(tokens[1], tokens[2]);
         }
         if (keyword == "turnout" && (tokens.size() == 6 || tokens.size() == 12))
         {
@@ -57,11 +64,29 @@ public:
             return ParsedCommand::reboot();
         }
 
-        return ParsedCommand::invalid("unrecognized command: " + line);
+        return ParsedCommand::invalid("unrecognized command or arguments");
+    }
+
+    static ParsedCommand parseBroker(const std::string& host, const std::string& portText)
+    {
+        int port;
+        if (!parseInt(portText, port))
+        {
+            return ParsedCommand::invalid("broker: expected an integer port");
+        }
+        if (!BrokerAddress::validPort(port))
+        {
+            return ParsedCommand::invalid("broker: port must be 1-65535");
+        }
+        if (!BrokerAddress::validFallbackHost(host))
+        {
+            return ParsedCommand::invalid("broker: expected a complete IPv4 address or hostname");
+        }
+        return ParsedCommand::setBroker(host, port);
     }
 
 private:
-    static std::vector<std::string> tokenize(const std::string& line)
+    static std::optional<std::vector<std::string>> tokenize(const std::string& line)
     {
         std::vector<std::string> tokens;
         size_t i = 0;
@@ -86,11 +111,12 @@ private:
                 {
                     ++i;
                 }
-                tokens.push_back(line.substr(start, i - start));
-                if (i < n)
+                if (i == n || (i + 1 < n && !std::isspace(static_cast<unsigned char>(line[i + 1]))))
                 {
-                    ++i;
+                    return std::nullopt;
                 }
+                tokens.push_back(line.substr(start, i - start));
+                ++i;
             }
             else
             {
@@ -128,16 +154,6 @@ private:
             return ParsedCommand::invalid("id: expected an integer");
         }
         return ParsedCommand::setId(value);
-    }
-
-    static ParsedCommand parseSetBroker(const std::vector<std::string>& tokens)
-    {
-        int port;
-        if (!parseInt(tokens[2], port))
-        {
-            return ParsedCommand::invalid("broker: expected an integer port");
-        }
-        return ParsedCommand::setBroker(tokens[1], port);
     }
 
     static ParsedCommand parseSetLocoNetAddress(const std::vector<std::string>& tokens)

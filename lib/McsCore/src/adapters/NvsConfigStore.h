@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "adapters/NodeConfigRecord.h"
+#include "domain/StoredConfiguration.h"
 #include "ports/ConfigStore.h"
 
 class NvsConfigStore : public ConfigStore
@@ -33,17 +34,27 @@ public:
 
     std::optional<NodeConfig> load() override
     {
+        const auto stored = inspect();
+        if (stored.state == ConfigurationState::Missing)
+        {
+            return NodeConfig::factoryDefault();
+        }
+        return stored.active;
+    }
+
+    StoredConfiguration inspect() const
+    {
         nvs_handle_t handle;
         const auto status = nvs_open(kNamespace, NVS_READONLY, &handle);
         if (status == ESP_ERR_NVS_NOT_FOUND)
         {
-            return NodeConfig::factoryDefault();
+            return {ConfigurationState::Missing, std::nullopt, std::nullopt};
         }
         if (status != ESP_OK)
         {
-            return std::nullopt;
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
         }
-        auto config = loadOpenedNamespace(handle);
+        auto config = inspectOpenedNamespace(handle);
         nvs_close(handle);
         return config;
     }
@@ -54,33 +65,73 @@ private:
     static constexpr const char* kRecordKey = "config-v2";
     static constexpr const char* kV1RecordKey = "config";
 
-    static std::optional<NodeConfig> loadOpenedNamespace(nvs_handle_t handle)
+    static StoredConfiguration inspectOpenedNamespace(nvs_handle_t handle)
     {
-        std::size_t length = 0;
-        const char* key = kRecordKey;
-        auto status = nvs_get_blob(handle, key, nullptr, &length);
-        const bool useVersion1 = keyIsMissing(handle, status, key);
-        if (useVersion1)
+        auto latest = readRecord(handle, kRecordKey, false);
+        if (latest.active)
         {
-            key = kV1RecordKey;
-            status = nvs_get_blob(handle, key, nullptr, &length);
-            if (keyIsMissing(handle, status, key))
+            return latest;
+        }
+
+        auto older = readRecord(handle, kV1RecordKey, true);
+        if (!older.active)
+        {
+            const auto legacy = loadLegacy(handle);
+            if (legacy && *legacy != NodeConfig::factoryDefault())
             {
-                return loadLegacy(handle);
+                if (older.state == ConfigurationState::Missing)
+                {
+                    older = {ConfigurationState::Older, legacy, std::nullopt};
+                }
+                else
+                {
+                    older.olderDraft = legacy;
+                }
+            }
+            else if (!legacy && older.state == ConfigurationState::Missing)
+            {
+                older.state = ConfigurationState::ReadError;
             }
         }
-        const auto minBytes = useVersion1 ? NodeConfigRecord::kMinV1EncodedBytes : NodeConfigRecord::kMinEncodedBytes;
-        const auto maxBytes = useVersion1 ? NodeConfigRecord::kMaxV1EncodedBytes : NodeConfigRecord::kMaxEncodedBytes;
-        if (status != ESP_OK || length < minBytes || length > maxBytes)
+
+        if (latest.state == ConfigurationState::Missing)
         {
-            return std::nullopt;
+            return older;
+        }
+        latest.olderDraft = older.active ? older.active : older.olderDraft;
+        return latest;
+    }
+
+    static StoredConfiguration readRecord(nvs_handle_t handle, const char* key, bool version1)
+    {
+        std::size_t length = 0;
+        const auto status = nvs_get_blob(handle, key, nullptr, &length);
+        if (keyIsMissing(handle, status, key))
+        {
+            return {ConfigurationState::Missing, std::nullopt, std::nullopt};
+        }
+        if (status == ESP_ERR_NVS_NOT_FOUND || status == ESP_ERR_NVS_TYPE_MISMATCH)
+        {
+            return {ConfigurationState::Corrupt, std::nullopt, std::nullopt};
+        }
+        if (status != ESP_OK)
+        {
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
+        }
+        const auto minBytes = version1 ? NodeConfigRecord::kMinV1EncodedBytes : NodeConfigRecord::kMinEncodedBytes;
+        const auto maxBytes = version1 ? NodeConfigRecord::kMaxV1EncodedBytes : NodeConfigRecord::kMaxEncodedBytes;
+        if (length < minBytes || length > maxBytes)
+        {
+            return {ConfigurationState::Corrupt, std::nullopt, std::nullopt};
         }
         NodeConfigRecord::Bytes bytes(length);
         if (nvs_get_blob(handle, key, bytes.data(), &length) != ESP_OK || length != bytes.size())
         {
-            return std::nullopt;
+            return {ConfigurationState::ReadError, std::nullopt, std::nullopt};
         }
-        return useVersion1 ? NodeConfigRecord::decodeV1(bytes) : NodeConfigRecord::decode(bytes);
+        auto decoded = version1 ? NodeConfigRecord::decodeV1(bytes) : NodeConfigRecord::decode(bytes);
+        auto state = version1 ? ConfigurationState::Older : ConfigurationState::Current;
+        return {decoded ? state : ConfigurationState::Corrupt, std::move(decoded), std::nullopt};
     }
 
     static bool keyIsMissing(nvs_handle_t handle, esp_err_t status, const char* key)
@@ -183,7 +234,8 @@ private:
         const std::string prefix = "t" + std::to_string(index);
         if (!readLegacyValue(handle, (prefix + "op").c_str(), outputPin, nvs_get_i32)
             || !readLegacyValue(handle, (prefix + "ad").c_str(), address, nvs_get_i32)
-            || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8))
+            || !readLegacyValue(handle, (prefix + "iv").c_str(), inverted, nvs_get_u8)
+            || inverted > 1)
         {
             return false;
         }

@@ -27,6 +27,11 @@ public:
     {
     }
 
+    CommissioningSession(ConfigStore& store, NodeConfig initialDraft)
+        : store_(store), draft_(std::move(initialDraft))
+    {
+    }
+
     const NodeConfig& draft() const
     {
         return draft_;
@@ -134,8 +139,14 @@ private:
     std::string formatAddressLine(int index) const
     {
         const int address = draft_.locoNetAddresses()[index];
-        return "address " + std::to_string(index + 1) + ": "
+        std::string line = "address " + std::to_string(index + 1) + ": "
             + (address == 0 ? std::string("(unconfigured)") : std::to_string(address)) + "\n";
+        const auto warning = draft_.mqttTurnoutWarning(index);
+        if (!warning.empty())
+        {
+            line += "WARNING: " + warning + "\n";
+        }
+        return line;
     }
 
     ConfigStore& store_;

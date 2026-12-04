@@ -24,7 +24,7 @@ std::string extractSelect(const std::string& html, const std::string& selectName
 
 TEST_CASE("splitIpv4Octets splits a valid dotted quad")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1.13");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1.13");
 
     REQUIRE(octets[0] == "192");
     REQUIRE(octets[1] == "168");
@@ -34,28 +34,28 @@ TEST_CASE("splitIpv4Octets splits a valid dotted quad")
 
 TEST_CASE("splitIpv4Octets returns all-blank for an empty host")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank for a hostname")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("mqtt.local");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("mqtt.local");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank when an octet is out of range")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1.999");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1.999");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
 
 TEST_CASE("splitIpv4Octets returns all-blank for the wrong number of parts")
 {
-    std::array<std::string, 4> octets = SetupFormRenderer::splitIpv4Octets("192.168.1");
+    std::array<std::string, 4> octets = BrokerAddress::ipv4Octets("192.168.1");
 
     REQUIRE(octets == std::array<std::string, 4>{"", "", "", ""});
 }
@@ -141,6 +141,28 @@ TEST_CASE("render pre-fills the broker port")
     std::string html = SetupFormRenderer::render(values);
 
     REQUIRE(html.find("name='broker_port' type='number' value='1883'") != std::string::npos);
+}
+
+TEST_CASE("setup links direction recovery and identifies an older config draft")
+{
+    const auto html = SetupFormRenderer::render(WebFormSubmission{}, true, true);
+
+    REQUIRE(html.find("href='/recovery'") != std::string::npos);
+    REQUIRE(html.find("Review this older configuration") != std::string::npos);
+}
+
+TEST_CASE("direction recovery uses its own POST actions and escapes displayed status")
+{
+    const auto html = SetupFormRenderer::renderDirectionRecovery("Waiting for <channel 4>", "Save & retry");
+
+    REQUIRE(html.find("Waiting for &lt;channel 4&gt;") != std::string::npos);
+    REQUIRE(html.find("Save &amp; retry") != std::string::npos);
+    REQUIRE(html.find("action='/recovery'") != std::string::npos);
+    REQUIRE(html.find("name='recovery_action' value='stage'") != std::string::npos);
+    REQUIRE(html.find("name='recovery_action' value='reset'") != std::string::npos);
+    REQUIRE(html.find("action='/submit'") == std::string::npos);
+    REQUIRE(html.find("bridges stay disabled during wireless setup") != std::string::npos);
+    REQUIRE(html.find("restart the board") != std::string::npos);
 }
 
 TEST_CASE("render includes a collapsed Advanced Turnout Wiring section")
