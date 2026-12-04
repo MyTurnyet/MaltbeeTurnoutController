@@ -14,6 +14,8 @@ Identification").
 ## What You'll Need
 
 - The board, powered on (via whatever power connection it ships with).
+- For each Tortoise, connect motor terminals **1** and **8** to the board's
+  two motor outputs for that channel. Leave the board's feedback inputs unused.
 - A phone, tablet, or laptop with WiFi.
 - Your home WiFi network name (SSID) and password. The ESP32 only joins
   **2.4 GHz** networks — if your home network is 5 GHz-only, use your
@@ -77,18 +79,18 @@ Enter:
 - Under **Advanced: Turnout Wiring**, each channel's **LocoNet Address**.
   Leave it blank for a channel that isn't used; the board ignores that
   channel's commands.
-- The turnout pin selectors start with the board's standard wiring on a
-  fresh installation. On a configured board, they preserve saved choices.
-  Use **not wired** for an unused pin, and replace any pin marked
-  **unavailable** before saving.
+- Each turnout has one ESP32 direction output. The pin selectors start with
+  the board's standard wiring on a fresh installation and preserve saved
+  choices on a configured board. Use **not wired** for an unused pin and
+  replace any pin marked **unavailable** before saving.
 
 Press **Save**.
 
 - If everything is valid, the page will show `REBOOTING` and the board will
   restart, join your home WiFi, and connect to the broker.
 - If validation fails, you'll see a message starting with `ERROR:`. Check
-  that the node ID is in range, the pins match the board and their roles, and
-  the movement timeout is positive. Return to the form and try again.
+  the node ID, the output GPIO assignments, and the LocoNet addresses.
+  Return to the form and try again.
 - If the board cannot read a saved password, enter it again or explicitly
   clear it for an open network. If it reports a flash write error, it stays
   in setup so you can retry the save.
@@ -117,6 +119,9 @@ BOOT (a quick tap, not a hold) — the LED will blink out its node number for
 about 5 seconds, so you can match the physical board to its ID on the
 layout.
 
+Turnout status shows the last direction the controller commanded. The ESP32
+has no turnout contact feedback to confirm that the points moved or detect a jam.
+
 ## Changing Settings Later
 
 You can re-run this whole process at any time — e.g. to move a board to a
@@ -125,11 +130,12 @@ BOOT for 3 seconds during normal operation, then releasing it, always
 re-enters setup mode, even on a board that's already configured and
 working.
 
-After a firmware upgrade, the board can read settings saved by earlier
-versions. The first successful save stores the entire configuration together.
-If you reinstall older firmware afterward, it will read any existing legacy
-settings. Changes saved by the newer firmware are visible only to firmware
-that understands the new record.
+After a firmware upgrade, the board reads settings saved by earlier versions,
+including the direction GPIO, orientation, and LocoNet address for each
+turnout. It ignores old feedback and timing settings. A save writes the
+configuration in a new record and preserves older records for firmware rollback.
+If you upgrade again after rolling back, the board uses the newer record
+when one exists.
 
 ## Troubleshooting
 
@@ -142,8 +148,8 @@ that understands the new record.
 - **Turnouts don't move even though the board is online:** check two things
   on the setup form's **Advanced: Turnout Wiring** section. First, each
   channel needs a **LocoNet Address** — a channel with a blank address
-  never receives commands. Second, the channel's pin, feedback pin and
-  orientation must match how the Tortoise is wired. Re-enter setup mode
+  never receives commands. Second, the channel's output pin and orientation
+  must match how the Tortoise is wired. Re-enter setup mode
   (Step 1) to fix either one.
 - **Need to replace the saved WiFi password:** re-enter setup mode (Step 1),
   enter the new password, and press **Save**.

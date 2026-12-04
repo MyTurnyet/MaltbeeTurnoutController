@@ -1,6 +1,6 @@
 # Maltbee Turnout Controller
 
-Firmware for an ESP32-WROOM-32 board that drives up to eight Tortoise slow-motion switch machines. It receives JMRI turnout commands through Loco2MQTT and publishes turnout status based on physical feedback contacts.
+Firmware for an ESP32-WROOM-32 board that drives up to eight Tortoise slow-motion switch machines. It receives JMRI turnout commands through Loco2MQTT and publishes the last commanded direction for each turnout. Each Tortoise uses its two motor connections, terminals 1 and 8.
 
 Built with Test-Driven Development and Hexagonal Architecture — domain and application logic is tested natively on a desktop, independent of the ESP32 hardware.
 
@@ -30,7 +30,7 @@ no-computer-required walkthrough for customers.
 ## How the firmware is organized
 
 - `src/main.cpp` selects the boot mode, assembles the ESP32 adapters, and runs the polling loop.
-- `lib/McsCore/src/domain/` contains turnout motion, feedback, and commissioning logic. `lib/McsCore/src/adapters/` connects it to GPIO, Wi-Fi, MQTT, USB serial, and flash storage.
+- `lib/McsCore/src/domain/` contains turnout direction control and commissioning logic. `lib/McsCore/src/adapters/` connects it to GPIO, Wi-Fi, MQTT, USB serial, and flash storage.
 - `test/` exercises the domain and portable adapters on a desktop. The `esp32dev` build separately checks the Arduino code and hardware wiring in `main.cpp`.
 
 See [the software class list](docs/software-class-list.md) for the Loco2MQTT topics and class responsibilities.
