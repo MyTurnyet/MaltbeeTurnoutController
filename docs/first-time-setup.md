@@ -74,8 +74,9 @@ Enter:
   saved password, or enter a new one to replace it. To switch to a network
   that does not require a password, leave the field blank and select
   **Clear saved password for an open network**.
-- **Broker Host** / **Broker Port** — your MQTT broker's address (e.g.
-  `192.168.1.50`) and port (usually `1883`).
+- **Broker Host** / **Broker Port** — enter an IPv4 address or a hostname
+  and a port (usually `1883`). Leave both host fields blank to use mDNS
+  discovery alone.
 - Under **Advanced: Turnout Wiring**, each channel's **LocoNet Address**.
   Leave it blank for a channel that isn't used; the board ignores that
   channel's commands.
@@ -105,7 +106,7 @@ going on:
 | Off | Normal — running quietly, nothing to report. |
 | Blinks its node number (N short blinks, pause, repeat) | Someone short-pressed BOOT to ask "which board is this?" — see below. |
 | Fast, steady blinking (no pauses) | **Duplicate node ID** — another board on the network is announcing the same ID (this can appear up to about 30 seconds after the board starts). The board stops applying turnout commands. Re-enter setup mode (Step 1) and give this board a different ID. |
-| Three quick flashes | Received a turnout command from Loco2MQTT — confirms commands are reaching this board. |
+| Three quick flashes | The controller applied a changed direction. A repeat command can reassert the output without flashing. |
 
 The small blue LED on the ESP32 module itself is not a status light — it
 shares a wire with the motor-driver enable, so **solid blue means the board
@@ -115,12 +116,46 @@ also dark on purpose while you're in setup mode (Step 1), where the board
 deliberately won't drive anything.
 
 To confirm a board's identity once it's running normally, **briefly** press
-BOOT (a quick tap, not a hold) — the LED will blink out its node number for
-about 5 seconds, so you can match the physical board to its ID on the
-layout.
+BOOT. The LED blinks complete groups for the node ID, up to about 7.4
+seconds for ID 16. If the board misses a gesture during a network outage,
+release BOOT and try again.
 
 Turnout status shows the last direction the controller commanded. The ESP32
 has no turnout contact feedback to confirm that the points moved or detect a jam.
+
+## Recovering Saved Directions
+
+If the saved directions are missing, unreadable, or for different wiring,
+the shared motor enable stays off. The first boot after upgrading from
+firmware that did not save directions uses this recovery procedure.
+In normal operation, the board waits for fresh MQTT directions for every
+wired turnout with an address. Once it has all required directions and
+successfully saves them, it can enable the bridges automatically.
+
+For a **wired turnout without an address**, provide an initial direction
+through either setup path:
+
+- **Wireless:** Enter wireless setup and open **Turnout direction recovery**.
+  Stage the channel's Closed or Thrown direction. Restart the controller
+  after staging the local directions. Motors stay off throughout wireless setup.
+- **USB serial:** At 115200 baud, enter `recovery` to see status or
+  `recovery 1 closed` to stage channel 1. Use `thrown` for the other direction.
+  When all directions are available, the controller can enable automatically.
+
+Mark unused direction outputs **not wired**, including any default GPIO
+assignments for channels without a motor. The blue LED indicates shared
+bridge enable. The `mtc` USB serial messages show reset reason, recovery
+state and pending channels (bit 0 is channel 1), and command receive,
+gate and GPIO-write events. A trace with `dropped=` above zero has lost earlier
+events. It records the output level the firmware wrote.
+
+If you run older firmware after upgrading, it can move points without
+updating the new direction record. Before returning that board to service,
+start the newer firmware in wireless setup with motor power disconnected.
+Use **Reset saved directions** or USB `recovery reset`, then stage any
+local directions and restart. Verify the staged directions before restoring
+motor power. Keep using the same motor-power isolation if setup or recovery
+fails.
 
 ## Changing Settings Later
 

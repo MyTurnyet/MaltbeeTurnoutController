@@ -4,6 +4,9 @@ Reference snapshot of implementation tasks against `docs/software-class-list.md`
 generated 2026-08-15. Regenerate/update this file when tasks are completed or
 the backlog changes — it's a point-in-time reference, not a live tracker.
 
+For current recovery, commissioning, and missed-throw work, see the
+[weighted implementation tracker](report/weighted-task-list.md).
+
 ## Completed
 
 | Task | Status | Notes |
@@ -100,7 +103,3 @@ blocked by is done.
   identification/collision-error blinking) could reuse the same physical LED
   with a third pattern, but no task currently owns this. This was an
   explicit, approved scope boundary for plan #22, not an oversight.
-- **Unwired outputs have no runtime diagnostic.** The `pin=-1` sentinel
-  passes validation and skips GPIO writes. MQTT can still report the
-  commanded direction if that channel has a LocoNet address. Use the setup
-  page or serial `show` to inspect the configured output pin.

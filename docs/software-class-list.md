@@ -154,7 +154,7 @@ domain.
 
 | Class | Wraps | Notes |
 |---|---|---|
-| `ArduinoClock` | millis | Handle the 49-day rollover, or document that reboots beat it |
+| `ArduinoClock` | millis | Elapsed time uses unsigned 32-bit subtraction across rollover |
 | `EspDigitalOutput` | digitalWrite | Sets pinMode in constructor |
 | `EspDigitalInput` | digitalRead | Reads the BOOT button |
 | `NvsConfigStore` | ESP-IDF NVS | Reads legacy configuration and writes a versioned direction-only record |
@@ -163,9 +163,11 @@ domain.
 | `Loco2MqttCommandSource` | subscription | Drains mcs-net's `Loco2MqttStateSource8`, calls `TurnoutCommandSink` |
 | `Loco2MqttPositionReporter` | publish | Implements `PositionReporter`; not retained |
 
-NVS holds configuration only. At Normal boot, the controller commands
-`Closed` before enabling the motor bridges and starts reporting that
-direction once MQTT connects.
+NVS stores configuration and the last durably accepted directions in separate
+records. The direction record belongs to a specific wiring and address mapping.
+Normal boot can restore a complete matching record. Recovery keeps bridges
+disabled until all wired outputs have known directions and a complete record
+has been committed. The controller publishes commanded directions.
 
 **Why positions are not retained:** Loco2MQTT's broker ignores the retain flag, so
 `PeriodicPositionRepublisher` re-sends every position on connect and every 30 s
@@ -387,10 +389,9 @@ board without needing to already know its id.
 
 | Class | Layer | Responsibility |
 |---|---|---|
-| `SetupModeTrigger` | Port | `bool requested()` — was BOOT just released after being held for at least the configured duration? |
-| `ButtonSetupModeTrigger` | Adapter | Polls the BOOT pin during normal runtime (`loop()`), firing when a hold of at least the configured duration is released |
-| `SetupModeRequestStore` | Port | `void requestOnNextBoot()` / `bool consumeRequest()` — persists "enter wireless setup" across the reboot the runtime hold-and-release triggers |
-| `NvsSetupModeRequestStore` | Adapter | Persists the pending-setup flag in NVS (`Preferences`), in a namespace separate from `NodeConfig` |
+| `BootButtonGestures` | Domain | Classifies short and long releases from one timestamped BOOT sample. A sampling gap invalidates the current press. |
+| `SetupModeRequestStore` | Port | Reports whether a request was saved and distinguishes consumed, absent, and unreadable setup intent. |
+| `NvsSetupModeRequestStore` | Adapter | Commits the request and verifies that it can be consumed once in a separate NVS namespace. |
 | `CaptivePortalServer` | Adapter | Runs the AP, DNS capture, and HTTP server; serves the setup page |
 | `WebFormCommissioningAdapter` | Adapter | Parses HTTP POST fields into the same `ParsedCommand` values used by `CommandLineParser`, hands them to `CommissioningSession` |
 | `DeviceIdentity` | Port | `MacAddress mac()` — read-only hardware identity, used only for setup-AP naming |
@@ -446,17 +447,17 @@ it reads as a "bridges enabled" lamp.
 |---|---|---|
 | `MotorDriverEnable` | Domain | `enable()` / `disable()` over a `DigitalOutput` — owns the intent "the TB6612 bridges are live". Writes nothing on construction, so the composition root states the opening level explicitly. Pure — no `Clock`, no hardware. |
 
-`src/main.cpp` calls `disable()` before `ControllerNode` constructs the eight
-turnout outputs. In `BootMode::Normal`, `node->begin()` sets each wired
-output to the level for `Closed` using its configured orientation. Only then
-does `src/main.cpp` call `enable()`. `WirelessSetup` and `NeedsCommissioning`
-keep the bridges disabled.
+`src/main.cpp` disables the bridges before constructing turnout outputs.
+`TurnoutRegistry` restores or stages directions and writes each wired output
+before enabling shared `STBY`. Wireless setup, incomplete commissioning, and
+incomplete direction recovery keep the bridges disabled. Incomplete MQTT
+recovery input belongs to one connection generation. The older shared-library
+pin leaves MQTT-driven recovery disabled until the companion release is pinned.
 
-`Loco2MqttCommandSource` exposes an edge-triggered `consumeReceived()` (read-and-
-clear), set only when a payload is successfully decoded and dispatched — not
-on malformed payloads or this node's own presence-topic traffic. See
-`docs/superpowers/specs/2026-08-18-mqtt-activity-led-design.md` for the full
-design.
+`StatusLedArbiter` preserves collision and identify priority. It displays
+whole identify groups and flashes only after an applied direction change.
+The serial command trace records receipt, gate decisions, GPIO writes and
+persistence failures.
 
 ### Duplicate Node ID Detection
 
@@ -487,12 +488,12 @@ since only the broker sees all nodes at once:
 
 ### Updated Per-Customer Workflow
 
-1. Power on with BOOT held → node enters setup mode, starts its own AP
-   named from its MAC.
+1. With the controller running, hold BOOT for about three seconds and release.
+   The controller saves the setup request and then starts its own AP after restart.
 2. Customer connects phone to that AP, captive portal opens automatically.
 3. Fill in WiFi, broker, node id (1–16 dropdown), turnout settings → submit.
-4. Node validates, saves, reboots, announces presence over MQTT (and
-   refuses to fully start if another node already claims that id).
+4. The node validates, saves, reboots, and announces presence over MQTT.
+   A detected duplicate ID blocks new commands and turnout position reports.
 5. To confirm identity later: short-press BOOT, count the LED blinks.
 
 No serial terminal, no typing commands, no programming knowledge required.
