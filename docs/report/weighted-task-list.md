@@ -14,7 +14,7 @@ Effort points are relative estimates. **1** is a small documentation or configur
 | --- | --- | --- | ---: | ---: | --- | --- | --- |
 | MTC-01 | Capture a missed throw on the bench | 5/5/5 | 100 | 3 | Bench access | Waiting for evidence | Owner offered a spare turnout; baseline capture requested |
 | MTC-02 | Record and pin the known build baseline | 3/5/5 | 80 | 1 | — | Done | Pinned ESP32 build and baseline native run |
-| MTC-03 | Add bounded command and boot diagnostics | 4/5/4 | 86 | 3 | — | In progress | Bounded trace and gate tests; correlated bench trace pending |
+| MTC-03 | Add bounded command and boot diagnostics | 4/5/4 | 86 | 3 | — | In progress | Bounded trace, gate and MQTT command-receipt tests; correlated bench trace pending |
 | MTC-04 | Correct the cause shown by the missed-throw trace | 5/5/2 | 88 | TBD | MTC-01, MTC-03 if needed for capture | Waiting for evidence | Requires the first failed electrical or firmware step |
 | MTC-05 | Restart into wireless setup only after saving the request | 5/4/5 | 94 | 2 | — | Done | BOOT request-store and boot-selection suites |
 | MTC-06 | Make BOOT gestures resilient to polling stalls | 5/4/5 | 94 | 3 | MTC-05 for end-to-end verification | In progress | Gesture and rollover tests; outage timing on a board pending |

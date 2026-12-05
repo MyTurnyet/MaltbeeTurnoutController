@@ -167,6 +167,7 @@ domain.
 | `MqttLink` | broker connection | Now in `mcs-net`; sets a Last Will and Testament, resolves the broker via mDNS first |
 | `Loco2MqttCommandSource` | subscription | Drains mcs-net's `Loco2MqttStateSource8`, calls `TurnoutCommandSink` |
 | `Loco2MqttPositionReporter` | publish | Implements `PositionReporter`; not retained |
+| `Loco2MqttCommandReceipt` | publish | Queues up to 16 receipts per tick, including gate-blocked commands, and publishes them non-retained to `mtc/<node id>/turnout/<address>/received` while connected; drops them otherwise |
 
 NVS stores configuration and the last durably accepted directions in separate
 records. The direction record belongs to a specific wiring and address mapping.

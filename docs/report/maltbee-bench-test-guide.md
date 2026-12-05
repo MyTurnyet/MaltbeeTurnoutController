@@ -59,7 +59,13 @@ pio device monitor --port YOUR_USB_PORT --baud 115200
 - [ ] In the serial monitor, enter `recovery`. On a first upgrade with no saved directions, look for the pending directions and confirm the **blue bridge-enable LED stays off**.
 - [ ] Send a fresh JMRI command to each wired channel with a LocoNet address. For a wired channel without an address, enter a local direction, such as `recovery 1 closed`. Substitute the actual channel and intended direction. Mark unused outputs **not wired**.
 - [ ] If there are two or more wired channels, leave one direction pending. Confirm the blue LED stays off. Supply the final direction and confirm the LED comes on automatically. With one wired channel, check before and after its first fresh direction.
-- [ ] Verify the staged directions before restoring motor power. Then repeat the slow and rapid cycles. Save any `mtc` serial lines around a missed throw, including the reset reason and receive or GPIO-write events if present.
+- [ ] Subscribe to the board's command receipts as well as the `/state` topic. Replace `NODE_ID` with the board's node ID. Each receipt shows the direction the board received, including commands blocked by a duplicate node ID. A receipt does not confirm a GPIO write or points movement.
+
+  ```sh
+  mosquitto_sub -h BROKER_IP -p 1883 -v -t 'loconet/turnout/ADDRESS/state' -t 'mtc/NODE_ID/turnout/ADDRESS/received'
+  ```
+
+- [ ] Verify the staged directions before restoring motor power. Then repeat the slow and rapid cycles. On a miss, note whether the final `/state` has a matching receipt. Save any `mtc` serial lines around a missed throw, including the reset reason and receive or GPIO-write events if present.
 
 [Recovery commands and LED behavior](../first-time-setup.md#recovering-saved-directions)
 

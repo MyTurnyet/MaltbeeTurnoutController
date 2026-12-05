@@ -1,6 +1,6 @@
 # Maltbee Turnout Controller
 
-Firmware for an ESP32-WROOM-32 board that drives up to eight Tortoise slow-motion switch machines. It receives JMRI turnout commands through Loco2MQTT and publishes the last commanded direction for each turnout. Each Tortoise uses its two motor connections, terminals 1 and 8.
+Firmware for an ESP32-WROOM-32 board that drives up to eight Tortoise slow-motion switch machines. It receives JMRI turnout commands through Loco2MQTT, publishes a receipt for each command it receives, and publishes the last commanded direction for each turnout. Each Tortoise uses its two motor connections, terminals 1 and 8.
 
 Built with Test-Driven Development and Hexagonal Architecture — domain and application logic is tested natively on a desktop, independent of the ESP32 hardware.
 
