@@ -1,6 +1,6 @@
 # Maltbee Turnout Controller bench test guide
 
-Use a spare controller and a bench turnout with no train on it. **For the first session, do steps 1–3 on the firmware already installed.** The goal is to capture a failed throw while it is still happening. Do the v0.1.0 upgrade, outage, and rollback checks afterward.
+Use a spare controller and a bench turnout with no train on it. **For the first session, do steps 1–3 on the firmware already installed.** The goal is to capture a failed throw while it is still happening. Do the v0.2.0 upgrade, outage, and rollback checks afterward.
 
 ## 1 Set up the turnout and MQTT recording
 
@@ -46,9 +46,9 @@ Leave the failed command selected. If the pins are accessible, measure the ESP32
 
 **Send back** the worksheet and the three readings, plus the MQTT or serial output around the miss. Include GPIO and driver input readings if you can reach them. The motor readings alone are enough to start.
 
-## 4 Flash v0.1.0 and verify guarded recovery
+## 4 Flash v0.2.0 and verify guarded recovery
 
-Do this after the baseline capture. Identify the known-good firmware image you can reinstall before replacing it. Disconnect the spare board's **motor supply** while keeping ESP32 logic powered. From the Maltbee repository with the v0.1.0 firmware source, identify the spare controller's USB port. Close any monitor already using it before uploading.
+Do this after the baseline capture. Identify the known-good firmware image you can reinstall before replacing it. Disconnect the spare board's **motor supply** while keeping ESP32 logic powered. From the Maltbee repository with the v0.2.0 firmware source, identify the spare controller's USB port. Close any monitor already using it before uploading.
 
 ```sh
 pio device list
@@ -75,7 +75,7 @@ Keep motor power isolated for these checks. Use the spare setup so the layout's 
 
 - [ ] **Wi-Fi unavailable.** With the spare controller already running, hold BOOT for about three seconds and release. Record whether `MTC-Setup-XXXX` appears after restart, how long it takes, and whether USB serial stays responsive. If the gesture misses, release and retry. Record that too.
 - [ ] **Wi-Fi available and test broker unreachable.** Repeat the same BOOT check with the spare still connected to Wi-Fi. Restore the broker afterward and check that the controller can recover when it receives fresh directions.
-- [ ] **Rollback and re-upgrade.** With motor power still off, reinstall the known-good older firmware, then reinstall v0.1.0. Enter wireless setup and choose **Reset saved directions**, or enter `recovery reset` over USB while in setup. Stage any local directions again, restart into normal operation, and verify that recovery waits for the remaining directions. Restore motor power only after verifying the intended directions and bridge-enable behavior.
+- [ ] **Rollback and re-upgrade.** With motor power still off, reinstall the known-good older firmware, then reinstall v0.2.0. Enter wireless setup and choose **Reset saved directions**, or enter `recovery reset` over USB while in setup. Stage any local directions again, restart into normal operation, and verify that recovery waits for the remaining directions. Restore motor power only after verifying the intended directions and bridge-enable behavior.
 
 | Check | Result | Notes or log filename |
 | --- | --- | --- |
