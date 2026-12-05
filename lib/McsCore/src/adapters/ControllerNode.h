@@ -21,6 +21,7 @@
 #include "adapters/EspMdnsResolver.h"
 #include "application/BrokerAddressResolver.h"
 #include "adapters/Loco2MqttPositionReporter.h"
+#include "adapters/Loco2MqttCommandReceipt.h"
 #include "domain/PeriodicPositionRepublisher.h"
 #include "adapters/Loco2MqttCommandSource.h"
 #include "adapters/NodeIdentityGate.h"
@@ -92,6 +93,7 @@ public:
         changed_ = result.changedChannels != 0;
         logRecoveryStatus();
         flushTrace();
+        commandReceipts_.flush(connected);
         republisher_.update(clock_.now(), connected && !blocked() && registry_.enabled());
     }
 
@@ -326,7 +328,9 @@ private:
 
     NodeIdentityGuard identityGuard_{macSuffix_};
     NodeIdentityGate identityGate_{identityGuard_};
+    Loco2MqttCommandReceipt commandReceipts_{mqttLink_, config_.id().value(), config_.mqttTurnoutAddresses()};
     GatedCommandSink gatedSink_{registry_, identityGate_, [this](TurnoutId id, TurnoutPosition position, bool open) {
+        commandReceipts_.record(id, position);
         recordTrace(open ? CommandTraceAction::Received : CommandTraceAction::Blocked,
             id.channel(), position, false);
     }};

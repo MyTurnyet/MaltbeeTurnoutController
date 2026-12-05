@@ -14,6 +14,7 @@ The board no longer talks to JMRI's MQTT topics directly. It listens for the sta
 | Concern | Now | Replaced |
 |---|---|---|
 | Commands in | `Loco2MqttCommandSource` listens on `loconet/turnout/<LocoNet address>/state` (payload `CLOSED`/`THROWN`) and calls `TurnoutCommandSink` through a `GatedCommandSink` | `MqttCommandSource` on `track/turnout/<id>` |
+| Command receipts | The board publishes `mtc/<node id>/turnout/<LocoNet address>/received` with the received `CLOSED` or `THROWN` payload. This topic is publish-only and receipts are non-retained. | |
 | Positions out | `Loco2MqttPositionReporter` publishes `mcs/turnout/<LocoNet address>/position` (`CLOSED`/`THROWN`), never retained; `PeriodicPositionRepublisher` re-sends all positions on connect and every 30 s | `MqttPositionReporter` (retained, `track/turnout/<id>`) |
 | Presence | `NodePresenceAnnouncer` publishes `online` and the board's MAC suffix on `mcs/turnout/<node id>/status` and `/mac`, never retained, on connect and every 30 s; the client id is `maltbee-turnout-<last 4 of MAC>` | retained `node/<id>/status` plus a 500 ms boot-time check |
 | ID clash | `NodeIdentityGuard` latches when a different MAC appears on this node's `/mac` topic; `NodeIdentityGate` then closes the `GatedCommandSink` and `ControllerNode::blocked()` drives the fast blink. Detection is continuous, so a clash can appear up to ~30 s after boot | `NodeIdCollisionGuard`, `NodePresenceReporter`, `MqttNodePresenceReporter` |
@@ -21,6 +22,10 @@ The board no longer talks to JMRI's MQTT topics directly. It listens for the sta
 | LocoNet addresses | `NodeConfig::locoNetAddresses()` (0 = unconfigured, otherwise 1–2048, no duplicates); set with the serial command `address <n> <locoNetAddress>` or the setup page's per-channel LocoNet Address field | — |
 
 Loco2MQTT re-publishes every known state about every 30 s. Duplicate commands reassert the output level without generating an extra change report. The controller republishes commanded directions on reconnect and periodically.
+
+Receipts include valid repeated commands and commands blocked by the identity gate.
+They describe the board's received direction. GPIO writes and physical movement
+are separate observations.
 
 Commissioning and the turnout domain were deliberately **not** shared with MaltbeeController (different config shapes, commands and storage); revisit if the two converge.
 
